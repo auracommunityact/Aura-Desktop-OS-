@@ -68,6 +68,8 @@ curl -fsSL "https://www.samba.org/ftp/talloc/talloc-${TALLOC_VERSION}.tar.gz" -o
 tar -xzf "${TALLOC_TAR}" -C "${WORK_DIR}"
 TALLOC_SRC="${WORK_DIR}/talloc-${TALLOC_VERSION}"
 
+IFS='.' read -r TALLOC_MAJOR TALLOC_MINOR TALLOC_RELEASE <<< "${TALLOC_VERSION}"
+
 # Minimal Android Bionic replace.h shim so talloc.c compiles cleanly with clang
 # without relying on Samba's Python waf build system.
 cat > "${TALLOC_SRC}/replace.h" <<'EOF'
@@ -90,15 +92,22 @@ cat > "${TALLOC_SRC}/replace.h" <<'EOF'
 #include <sys/types.h>
 #include <unistd.h>
 
+#define HAVE_BOOL 1
+#define HAVE_STDBOOL_H 1
+#define HAVE_UINTPTR_T 1
 #define HAVE_STRNLEN 1
+#define HAVE_DECL_STRNLEN 1
 #define HAVE_STRDUP 1
 #define HAVE_VASPRINTF 1
 #define HAVE_STRLCPY 1
 #define HAVE_STRLCAT 1
 #define HAVE_SNPRINTF 1
 #define HAVE_VSNPRINTF 1
+#define HAVE_C99_VSNPRINTF 1
+#define HAVE_SYS_AUXV_H 1
 #define HAVE_GETAUXVAL 1
 #define HAVE_CONSTRUCTOR_ATTRIBUTE 1
+#define HAVE_DESTRUCTOR_ATTRIBUTE 1
 #define HAVE_VISIBILITY_ATTR 1
 #define HAVE_VA_COPY 1
 
@@ -114,6 +123,12 @@ cat > "${TALLOC_SRC}/replace.h" <<'EOF'
 #ifndef unlikely
 #define unlikely(x) __builtin_expect(!!(x), 0)
 #endif
+#ifndef LIKELY
+#define LIKELY(x) likely(x)
+#endif
+#ifndef UNLIKELY
+#define UNLIKELY(x) unlikely(x)
+#endif
 #ifndef _PUBLIC_
 #define _PUBLIC_ __attribute__((visibility("default")))
 #endif
@@ -122,6 +137,18 @@ cat > "${TALLOC_SRC}/replace.h" <<'EOF'
 #endif
 #ifndef PRIVATE
 #define PRIVATE static
+#endif
+#ifndef PRINTF_ATTRIBUTE
+#define PRINTF_ATTRIBUTE(a1, a2) __attribute__((format(__printf__, a1, a2)))
+#endif
+#ifndef NONNULL
+#define NONNULL(param) param
+#endif
+#ifndef FALL_THROUGH
+#define FALL_THROUGH __attribute__((fallthrough))
+#endif
+#ifndef discard_const
+#define discard_const(ptr) ((void *)((uintptr_t)(ptr)))
 #endif
 #ifndef discard_const_p
 #define discard_const_p(type, ptr) ((type *)(uintptr_t)(const void *)(ptr))
@@ -137,6 +164,9 @@ cat > "${TALLOC_SRC}/replace.h" <<'EOF'
 EOF
 
 "$CC" -O2 -fPIC -Wall \
+  -DTALLOC_BUILD_VERSION_MAJOR="${TALLOC_MAJOR}" \
+  -DTALLOC_BUILD_VERSION_MINOR="${TALLOC_MINOR}" \
+  -DTALLOC_BUILD_VERSION_RELEASE="${TALLOC_RELEASE}" \
   -I"${TALLOC_SRC}" \
   -c "${TALLOC_SRC}/talloc.c" \
   -o "${WORK_DIR}/talloc.o"
@@ -148,17 +178,16 @@ PROOT_SRC="${WORK_DIR}/proot"
 git clone --depth 1 "${PROOT_REPO}" "${PROOT_SRC}"
 
 make -C "${PROOT_SRC}/src" clean || true
-make -C "${PROOT_SRC}/src" -j"$(nproc)" \
-  V=1 \
+env \
   CC="${CC}" \
   STRIP="${STRIP}" \
   OBJCOPY="${OBJCOPY}" \
   OBJDUMP="${OBJDUMP}" \
   PROOT_UNBUNDLE_LOADER="/data/local/tmp" \
   CPPFLAGS="-I${WORK_DIR}/install/include -D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE -D__ANDROID__" \
-  CFLAGS="-O2 -fPIE -Wall -Wextra" \
+  CFLAGS="-O2 -fPIE" \
   LDFLAGS="-L${WORK_DIR}/install/lib -pie -Wl,-Bstatic -ltalloc -Wl,-Bdynamic" \
-  proot loader/loader
+  make -C "${PROOT_SRC}/src" -j"$(nproc)" V=1 proot loader/loader
 
 PROOT_BIN="${PROOT_SRC}/src/proot"
 LOADER_BIN="${PROOT_SRC}/src/loader/loader"
