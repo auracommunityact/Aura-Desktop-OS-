@@ -64,6 +64,16 @@ android {
     buildConfig = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
+  androidResources {
+    noCompress += listOf("zst")
+  }
+  packaging {
+    jniLibs {
+      // Required on Android 10+ so bundled arm64-v8a PRoot & loader binaries are extracted
+      // into nativeLibraryDir with executable SELinux permissions.
+      useLegacyPackaging = true
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
