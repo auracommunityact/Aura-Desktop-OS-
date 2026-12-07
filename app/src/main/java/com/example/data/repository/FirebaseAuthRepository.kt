@@ -8,7 +8,6 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
-import com.example.R
 import com.example.data.firestore.OperationType
 import com.example.data.firestore.handleFirestoreError
 import com.example.domain.model.AuthUser
@@ -179,9 +178,7 @@ object CredentialManagerAuthHelper {
             onUnauthenticated()
             return
         }
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
+        val clientId = resolveWebClientId(context) ?: run {
             onUnauthenticated()
             return
         }
@@ -216,9 +213,7 @@ object CredentialManagerAuthHelper {
         onCancelled: () -> Unit,
         scope: CoroutineScope
     ) {
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
+        val clientId = resolveWebClientId(context) ?: run {
             onError("Google Sign-In configuration missing: default_web_client_id not found.")
             return
         }
@@ -248,5 +243,11 @@ object CredentialManagerAuthHelper {
                 onError(e.localizedMessage ?: "Google Sign-In failed.")
             }
         }
+    }
+
+    private fun resolveWebClientId(context: Context): String? {
+        val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+        if (resId == 0) return null
+        return runCatching { context.getString(resId) }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 }
