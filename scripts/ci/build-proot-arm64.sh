@@ -177,6 +177,12 @@ echo "==> Cloning and compiling Termux PRoot (unbundled loader for Android 10+ W
 PROOT_SRC="${WORK_DIR}/proot"
 git clone --depth 1 "${PROOT_REPO}" "${PROOT_SRC}"
 
+# Modern NDK Clang (r27–r30) rejects implicit declarations of strcmp/memset in ashmem_memfd.c
+ASHMEM_C="${PROOT_SRC}/src/extension/ashmem_memfd/ashmem_memfd.c"
+if [[ -f "${ASHMEM_C}" ]] && ! grep -q '#include <string.h>' "${ASHMEM_C}"; then
+  sed -i '1i #include <string.h>' "${ASHMEM_C}"
+fi
+
 make -C "${PROOT_SRC}/src" clean || true
 env \
   CC="${CC}" \
