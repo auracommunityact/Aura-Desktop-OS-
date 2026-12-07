@@ -85,11 +85,33 @@ jobs:
             exit 1
           fi
 
-          NDK_VERSION="27.2.12479018"
-          NDK_PATH="${SDK_DIR}/ndk/${NDK_VERSION}"
-          if [[ ! -d "${NDK_PATH}" ]]; then
-            yes | "${SDK_DIR}/cmdline-tools/latest/bin/sdkmanager" --sdk_root="${SDK_DIR}" "ndk;${NDK_VERSION}"
+          # Prefer an already-installed NDK on the runner to save disk space and build time.
+          NDK_PATH=""
+          if [[ -d "${SDK_DIR}/ndk" ]]; then
+            for candidate in $(find "${SDK_DIR}/ndk" -maxdepth 1 -mindepth 1 -type d | sort -Vr); do
+              if [[ -x "${candidate}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang" ]]; then
+                NDK_PATH="${candidate}"
+                break
+              fi
+            done
           fi
+
+          if [[ -z "${NDK_PATH}" ]]; then
+            NDK_VERSION="27.2.12479018"
+            NDK_PATH="${SDK_DIR}/ndk/${NDK_VERSION}"
+            SDKMANAGER="${SDK_DIR}/cmdline-tools/latest/bin/sdkmanager"
+            set +o pipefail
+            yes 2>/dev/null | "${SDKMANAGER}" --sdk_root="${SDK_DIR}" --licenses >/dev/null || true
+            set -o pipefail
+            "${SDKMANAGER}" --sdk_root="${SDK_DIR}" "ndk;${NDK_VERSION}"
+          fi
+
+          if [[ ! -x "${NDK_PATH}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang" ]]; then
+            echo "Android NDK clang compiler not found under ${NDK_PATH}" >&2
+            exit 1
+          fi
+
+          echo "Using Android NDK: ${NDK_PATH}"
           echo "ANDROID_NDK_HOME=${NDK_PATH}" >> "$GITHUB_ENV"
 
       - name: Build ARM64 PRoot & unbundled loader (NDK)
