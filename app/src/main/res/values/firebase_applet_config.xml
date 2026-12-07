@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-auradesk-08c60fa3-6207-4ae7-92ab-940860a57507</string>
+    <string name="recaptcha_site_key" translatable="false">6LdYLUEuAAAAAJf631ndrlLRPV_mbLgxQUnn7tFu</string>
+</resources>

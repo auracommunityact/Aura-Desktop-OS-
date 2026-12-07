@@ -1,0 +1,93 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile, subscription tier, and storage quota metadata for Aura Desktop OS.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching the document path userId." },
+        "displayName": { "type": "string", "description": "Display name shown in dashboard and profile." },
+        "email": { "type": "string", "description": "Verified account email address." },
+        "photoUrl": { "type": "string", "description": "Profile avatar URL if available." },
+        "planTier": { "type": "string", "enum": ["COMMUNITY", "PRO", "ENTERPRISE"], "description": "Desktop plan tier." },
+        "storageQuotaBytes": { "type": "integer", "description": "Allocated remote storage quota in bytes." },
+        "storageUsedBytes": { "type": "integer", "description": "Used remote storage in bytes." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of profile creation (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "displayName", "planTier", "storageQuotaBytes", "storageUsedBytes", "createdAt", "updatedAt"]
+    },
+    "DesktopSettings": {
+      "title": "DesktopSettings",
+      "description": "Synced remote desktop preferences and configurable control API URL.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "serverApiUrl": { "type": "string", "description": "Configurable HTTPS base URL for the remote Ubuntu control API." },
+        "resolutionPreset": { "type": "string", "enum": ["AUTO", "HD_720P", "FHD_1080P", "QHD_1440P"], "description": "Preferred remote XFCE display resolution." },
+        "fullscreenPreferred": { "type": "boolean", "description": "Whether to launch Desktop Viewer in immersive full-screen mode." },
+        "touchpadSensitivity": { "type": "number", "description": "Touchpad sensitivity multiplier between 0.5 and 3.0." },
+        "pointerSpeed": { "type": "number", "description": "Pointer movement speed multiplier between 0.5 and 3.0." },
+        "keyboardLayout": { "type": "string", "enum": ["US_QWERTY", "UK_QWERTY", "DE_QWERTZ", "FR_AZERTY", "ES_QWERTY"], "description": "Remote keyboard layout identifier." },
+        "autoReconnect": { "type": "boolean", "description": "Whether to automatically attempt WSS reconnection on network drop." },
+        "themeMode": { "type": "string", "enum": ["OBSIDIAN_DARK", "MIDNIGHT_VIOLET", "SYSTEM"], "description": "UI theme selection." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["userId", "serverApiUrl", "resolutionPreset", "fullscreenPreferred", "touchpadSensitivity", "pointerSpeed", "keyboardLayout", "autoReconnect", "themeMode", "createdAt", "updatedAt"]
+    },
+    "SessionRecord": {
+      "title": "SessionRecord",
+      "description": "Metadata for real remote Ubuntu XFCE desktop sessions initiated via the control API.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "remoteSessionId": { "type": "string", "description": "Backend session identifier returned by /api/v1/sessions." },
+        "serverNode": { "type": "string", "description": "Remote Ubuntu server hostname or node label." },
+        "desktopEnv": { "type": "string", "description": "Remote desktop environment (e.g. XFCE4)." },
+        "resolution": { "type": "string", "description": "Session display resolution." },
+        "status": { "type": "string", "enum": ["STARTING", "RUNNING", "PAUSED", "STOPPED", "ERROR"], "description": "Last known session lifecycle state." },
+        "lastLatencyMs": { "type": "integer", "description": "Measured control API / gateway latency in milliseconds." },
+        "startedAtEpochMs": { "type": "integer", "description": "Session start epoch milliseconds." },
+        "endedAtEpochMs": { "type": "integer", "description": "Session end epoch milliseconds if stopped." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["userId", "remoteSessionId", "serverNode", "desktopEnv", "resolution", "status", "lastLatencyMs", "startedAtEpochMs", "createdAt", "updatedAt"]
+    },
+    "TransferRecord": {
+      "title": "TransferRecord",
+      "description": "Metadata log for authenticated remote file uploads and downloads.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "fileName": { "type": "string", "description": "Validated filename." },
+        "direction": { "type": "string", "enum": ["UPLOAD", "DOWNLOAD"], "description": "Transfer direction." },
+        "sizeBytes": { "type": "integer", "description": "Transferred file size in bytes." },
+        "mimeType": { "type": "string", "description": "MIME type of transferred file." },
+        "status": { "type": "string", "enum": ["COMPLETED", "CANCELLED", "FAILED"], "description": "Final transfer status." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["userId", "fileName", "direction", "sizeBytes", "mimeType", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile, plan tier, and storage quota metadata."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/DesktopSettings" },
+      "description": "User desktop, control API URL, input, and theme preferences."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/SessionRecord" },
+      "description": "User remote Ubuntu XFCE session metadata history."
+    },
+    "/users/{userId}/transfers/{transferId}": {
+      "schema": { "$ref": "#/entities/TransferRecord" },
+      "description": "User remote file upload/download history records."
+    }
+  }
+}

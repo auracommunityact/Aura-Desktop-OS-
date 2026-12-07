@@ -1,0 +1,113 @@
+name: Build Signed Release APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-release-apk:
+    name: Build & Sign Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Decode and prepare release keystore
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${KEYSTORE_BASE64:-}" || -z "${STORE_PASSWORD:-}" || -z "${KEY_PASSWORD:-}" ]]; then
+            echo "Missing required secrets: KEYSTORE_BASE64, STORE_PASSWORD, or KEY_PASSWORD." >&2
+            exit 1
+          fi
+
+          KEYSTORE_PATH="${{ runner.temp }}/my-upload-key.jks"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > "$KEYSTORE_PATH"
+
+          # app/build.gradle.kts expects keyAlias = "upload".
+          # If the provided keystore uses the Firebase debug alias ("androiddebugkey"),
+          # rename the alias on the temporary runner copy while keeping the exact same key & certificate.
+          if ! keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias upload >/dev/null 2>&1; then
+            if keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias androiddebugkey >/dev/null 2>&1; then
+              keytool -changealias \
+                -alias androiddebugkey \
+                -destalias upload \
+                -keystore "$KEYSTORE_PATH" \
+                -storepass "$STORE_PASSWORD" \
+                -keypass "$KEY_PASSWORD"
+            else
+              echo "Keystore must contain alias 'upload' or 'androiddebugkey'." >&2
+              exit 1
+            fi
+          fi
+
+          echo "KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
+      - name: Build signed release APK
+        shell: bash
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Verify APK signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_PATH="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)"
+          if [[ -z "$APK_PATH" || ! -f "$APK_PATH" ]]; then
+            echo "No release APK found in app/build/outputs/apk/release" >&2
+            exit 1
+          fi
+
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          APKSIGNER="$(find "${SDK_DIR}/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1)"
+          if [[ -z "$APKSIGNER" ]]; then
+            echo "apksigner not found under ${SDK_DIR}/build-tools" >&2
+            exit 1
+          fi
+
+          "$APKSIGNER" verify --print-certs "$APK_PATH"
+          echo "APK_PATH=$APK_PATH" >> "$GITHUB_ENV"
+
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aura-desktop-os-release-apk
+          path: ${{ env.APK_PATH }}
+          if-no-files-found: error
+
+      - name: Attach signed APK to GitHub Release (tag pushes)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.APK_PATH }}
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${{ runner.temp }}/my-upload-key.jks"

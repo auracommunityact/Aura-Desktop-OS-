@@ -1,0 +1,186 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Helpers ---
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // --- Validation Helpers ---
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 254)) &&
+             (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 1024)) &&
+             data.planTier in ['COMMUNITY', 'PRO', 'ENTERPRISE'] &&
+             data.storageQuotaBytes is int && data.storageQuotaBytes >= 0 &&
+             data.storageUsedBytes is int && data.storageUsedBytes >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDesktopSettings(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.serverApiUrl is string && data.serverApiUrl.size() <= 512 &&
+             data.resolutionPreset in ['AUTO', 'HD_720P', 'FHD_1080P', 'QHD_1440P'] &&
+             data.fullscreenPreferred is bool &&
+             data.touchpadSensitivity is number && data.touchpadSensitivity >= 0.5 && data.touchpadSensitivity <= 3.0 &&
+             data.pointerSpeed is number && data.pointerSpeed >= 0.5 && data.pointerSpeed <= 3.0 &&
+             data.keyboardLayout in ['US_QWERTY', 'UK_QWERTY', 'DE_QWERTZ', 'FR_AZERTY', 'ES_QWERTY'] &&
+             data.autoReconnect is bool &&
+             data.themeMode in ['OBSIDIAN_DARK', 'MIDNIGHT_VIOLET', 'SYSTEM'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSessionRecord(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.remoteSessionId is string && data.remoteSessionId.size() >= 1 && data.remoteSessionId.size() <= 128 &&
+             data.serverNode is string && data.serverNode.size() >= 1 && data.serverNode.size() <= 256 &&
+             data.desktopEnv is string && data.desktopEnv.size() >= 1 && data.desktopEnv.size() <= 64 &&
+             data.resolution is string && data.resolution.size() >= 1 && data.resolution.size() <= 32 &&
+             data.status in ['STARTING', 'RUNNING', 'PAUSED', 'STOPPED', 'ERROR'] &&
+             data.lastLatencyMs is int && data.lastLatencyMs >= 0 && data.lastLatencyMs <= 60000 &&
+             data.startedAtEpochMs is int && data.startedAtEpochMs >= 0 &&
+             (!('endedAtEpochMs' in data) || data.endedAtEpochMs == null || (data.endedAtEpochMs is int && data.endedAtEpochMs >= 0)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTransferRecord(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 255 &&
+             data.direction in ['UPLOAD', 'DOWNLOAD'] &&
+             data.sizeBytes is int && data.sizeBytes >= 0 &&
+             data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 128 &&
+             data.status in ['COMPLETED', 'CANCELLED', 'FAILED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'planTier', 'storageQuotaBytes', 'storageUsedBytes', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'planTier', 'storageQuotaBytes', 'storageUsedBytes', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().planTier == existing().planTier &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'email', 'photoUrl', 'storageQuotaBytes', 'storageUsedBytes', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /settings/{settingId} {
+        allow get: if isOwner(userId) && isValidId(settingId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(settingId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'serverApiUrl', 'resolutionPreset', 'fullscreenPreferred',
+                           'touchpadSensitivity', 'pointerSpeed', 'keyboardLayout',
+                           'autoReconnect', 'themeMode', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'serverApiUrl', 'resolutionPreset', 'fullscreenPreferred',
+                           'touchpadSensitivity', 'pointerSpeed', 'keyboardLayout',
+                           'autoReconnect', 'themeMode', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidDesktopSettings(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(settingId) &&
+                         isValidDesktopSettings(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'serverApiUrl', 'resolutionPreset', 'fullscreenPreferred',
+                           'touchpadSensitivity', 'pointerSpeed', 'keyboardLayout',
+                           'autoReconnect', 'themeMode', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(settingId);
+      }
+
+      match /sessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(sessionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(sessionId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'remoteSessionId', 'serverNode', 'desktopEnv',
+                           'resolution', 'status', 'lastLatencyMs', 'startedAtEpochMs',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'remoteSessionId', 'serverNode', 'desktopEnv',
+                           'resolution', 'status', 'lastLatencyMs', 'startedAtEpochMs',
+                           'endedAtEpochMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidSessionRecord(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(sessionId) &&
+                         isValidSessionRecord(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().remoteSessionId == existing().remoteSessionId &&
+                         incoming().createdAt == existing().createdAt &&
+                         existing().status != 'STOPPED' &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'resolution', 'lastLatencyMs', 'endedAtEpochMs', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(sessionId);
+      }
+
+      match /transfers/{transferId} {
+        allow get: if isOwner(userId) && isValidId(transferId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(transferId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'fileName', 'direction', 'sizeBytes',
+                           'mimeType', 'status', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'fileName', 'direction', 'sizeBytes',
+                           'mimeType', 'status', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTransferRecord(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(transferId) &&
+                         isValidTransferRecord(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'sizeBytes', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(transferId);
+      }
+    }
+  }
+}
