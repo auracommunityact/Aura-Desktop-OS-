@@ -58,12 +58,13 @@ debootstrap \
   "${ROOTFS_DIR}" \
   "${DEBIAN_MIRROR}"
 
-QEMU_BIN="$(command -v qemu-aarch64-static || true)"
+QEMU_BIN="$(command -v qemu-aarch64-static || command -v qemu-aarch64 || true)"
 if [[ -z "${QEMU_BIN}" ]]; then
-  echo "qemu-aarch64-static not found. Install qemu-user-static." >&2
+  echo "Neither qemu-aarch64-static nor qemu-aarch64 found. Install qemu-user-static or qemu-user-binfmt." >&2
   exit 1
 fi
-cp "${QEMU_BIN}" "${ROOTFS_DIR}/usr/bin/qemu-aarch64-static"
+QEMU_NAME="$(basename "${QEMU_BIN}")"
+cp "${QEMU_BIN}" "${ROOTFS_DIR}/usr/bin/${QEMU_NAME}"
 
 echo "==> Stage 2: Completing debootstrap second-stage inside arm64 chroot"
 chroot "${ROOTFS_DIR}" /debootstrap/debootstrap --second-stage
@@ -280,7 +281,7 @@ chroot "${ROOTFS_DIR}" /usr/bin/env -i \
   "
 
 cleanup
-rm -f "${ROOTFS_DIR}/usr/sbin/policy-rc.d" "${ROOTFS_DIR}/usr/bin/qemu-aarch64-static"
+rm -f "${ROOTFS_DIR}/usr/sbin/policy-rc.d" "${ROOTFS_DIR}/usr/bin/${QEMU_NAME}" "${ROOTFS_DIR}/usr/bin/qemu-aarch64-static" "${ROOTFS_DIR}/usr/bin/qemu-aarch64"
 
 UNCOMPRESSED_BYTES="$(du -sb "${ROOTFS_DIR}" | awk '{print $1}')"
 ARCHIVE_PATH="${OUT_DIR}/debian13-arm64.tar.zst"

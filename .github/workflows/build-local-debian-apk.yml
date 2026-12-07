@@ -31,7 +31,7 @@ permissions:
 jobs:
   build-local-debian-apk:
     name: Build Self-Contained Debian 13 ARM64 APK
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
 
     steps:
@@ -59,10 +59,13 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
+          QEMU_PKGS="qemu-user-static binfmt-support"
+          if ! apt-cache policy qemu-user-static | grep -Eq 'Candidate:[[:space:]]+[^(<]'; then
+            QEMU_PKGS="qemu-user qemu-user-binfmt"
+          fi
           sudo apt-get install -y \
             debootstrap \
-            qemu-user-static \
-            binfmt-support \
+            ${QEMU_PKGS} \
             debian-archive-keyring \
             zstd \
             tar \
