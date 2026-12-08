@@ -48,10 +48,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -252,7 +257,7 @@ private fun Win10ActiveDesktopShell(
             }
         }
     }
-    val wallpaperPhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+    val wallpaperDocPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         viewModel.handleCustomWallpaperSelected(uri)
     }
     val photosImportPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -288,23 +293,33 @@ private fun Win10ActiveDesktopShell(
         }
     }
 
+    var desktopOriginInView by remember { mutableStateOf(Offset.Zero) }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                desktopOriginInView = coords.positionInRoot()
+            }
             .pointerInput(Unit) {
-                // Track real Bluetooth / USB external mouse hover movement automatically
+                // Track real physical Bluetooth / USB OTG mouse movement & secondary button automatically
                 awaitPointerEventScope {
                     while (true) {
-                        val event = awaitPointerEvent()
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
                         val change = event.changes.firstOrNull() ?: continue
-                        if (change.type == PointerType.Mouse && event.type == PointerEventType.Move) {
-                            viewModel.pointerManager.setAbsolutePosition(
-                                xPx = change.position.x,
-                                yPx = change.position.y,
-                                maxWidthPx = size.width.toFloat(),
-                                maxHeightPx = size.height.toFloat(),
-                                fromExternalMouse = true
-                            )
+                        if (change.type == PointerType.Mouse) {
+                            when (event.type) {
+                                PointerEventType.Move, PointerEventType.Enter, PointerEventType.Press -> {
+                                    viewModel.pointerManager.setAbsolutePosition(
+                                        xPx = change.position.x,
+                                        yPx = change.position.y,
+                                        maxWidthPx = size.width.toFloat(),
+                                        maxHeightPx = size.height.toFloat(),
+                                        fromExternalMouse = true
+                                    )
+                                }
+                                else -> Unit
+                            }
                         }
                     }
                 }
@@ -320,12 +335,47 @@ private fun Win10ActiveDesktopShell(
             viewModel.updateWorkspaceSize(workspaceWidthDp, workspaceHeightDp)
         }
 
-        Column(modifier = Modifier.fillMaxSize()) {
+        // Simulated Desktop + Taskbar layer — shielded from finger touches when PC Mouse-Only Mode is ON
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(pointerState.mouseOnlyMode) {
+                    if (!pointerState.mouseOnlyMode) return@pointerInput
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            event.changes.forEach { change ->
+                                if (change.type == PointerType.Touch) {
+                                    change.consume()
+                                }
+                            }
+                        }
+                    }
+                }
+        ) {
             // Desktop Workspace Area (above Taskbar)
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull() ?: continue
+                                if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                                    viewModel.taskbarManager.closeFlyouts()
+                                    with(density) {
+                                        viewModel.desktopManager.showContextMenu(
+                                            change.position.x.toDp().value,
+                                            change.position.y.toDp().value,
+                                            null
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onTap = {
@@ -436,7 +486,11 @@ private fun Win10ActiveDesktopShell(
                                 viewModel.windowManager.focusWindow(win.id)
                             },
                             onMove = { dx, dy -> viewModel.windowManager.moveWindow(win.id, dx, dy, workspaceWidthDp, workspaceHeightDp) },
-                            onResize = { dw, dh -> viewModel.windowManager.resizeWindow(win.id, dw, dh, workspaceWidthDp, workspaceHeightDp) },
+                            onMoveEnd = { viewModel.windowManager.applyEdgeSnapIfNearBorder(win.id, workspaceWidthDp, workspaceHeightDp) },
+                            onResizeEdge = { edge, dx, dy ->
+                                viewModel.windowManager.resizeWindowFromEdge(win.id, edge, dx, dy, workspaceWidthDp, workspaceHeightDp)
+                            },
+                            onCursorShapeChange = { shape -> viewModel.pointerManager.setShape(shape) },
                             onMinimize = { viewModel.windowManager.minimizeWindow(win.id) },
                             onToggleMaximize = { viewModel.windowManager.toggleMaximize(win.id) },
                             onSnap = { snap -> viewModel.windowManager.snapWindow(win.id, snap) },
@@ -446,7 +500,7 @@ private fun Win10ActiveDesktopShell(
                                 Win10AppId.FILE_EXPLORER -> FileExplorerApp(
                                     viewModel = viewModel,
                                     initialPath = win.launchArg,
-                                    onRequestSafFolderPicker = { safFolderLauncher.launch(null) },
+                                    onRequestSafFolderPicker = { initialUri -> safFolderLauncher.launch(initialUri) },
                                     onRequestImportFile = { dest ->
                                         pendingImportDest = dest
                                         importFileLauncher.launch(arrayOf("*/*"))
@@ -461,7 +515,7 @@ private fun Win10ActiveDesktopShell(
                                     viewModel = viewModel,
                                     initialCategoryRaw = win.launchArg,
                                     onRequestCustomWallpaper = {
-                                        wallpaperPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                        wallpaperDocPicker.launch(arrayOf("image/jpeg", "image/png", "image/webp"))
                                     }
                                 )
                                 Win10AppId.NOTEPAD -> NotepadApp(
@@ -725,22 +779,33 @@ private fun Win10ActiveDesktopShell(
             )
         }
 
-        // Veyra-style Realistic PC Mouse Pointer + Optional Touchpad Overlay
+        // Veyra-style Realistic PC Mouse Pointer + Floating Mouse Control Ball Overlay
+        // Lives ABOVE the Mouse-Only Mode touch shield so user can always control mouse or exit Mouse Mode
         Win10PointerOverlay(
             pointer = pointerState,
+            pointerManager = viewModel.pointerManager,
             cursorScale = personalization.cursorScale,
             containerWidthPx = fullWidthPx,
             containerHeightPx = fullHeightPx,
-            onMovePointer = { dx, dy -> viewModel.pointerManager.moveBy(dx, dy, fullWidthPx, fullHeightPx) },
+            desktopOriginInView = desktopOriginInView,
             onRightClickAtPointer = { xDp, yDp ->
                 viewModel.taskbarManager.closeFlyouts()
-                viewModel.desktopManager.showContextMenu(xDp, yDp, null)
+                val hitIcon = desktopIcons.firstOrNull { icon ->
+                    val cellW = 86f * iconScale
+                    val cellH = 88f * iconScale
+                    val bx = 10f + icon.col * cellW
+                    val by = 12f + icon.row * cellH
+                    xDp in bx..(bx + cellW) && yDp in by..(by + cellH)
+                }
+                if (hitIcon != null) {
+                    viewModel.desktopManager.selectIcon(hitIcon.id)
+                }
+                viewModel.desktopManager.showContextMenu(xDp, yDp, hitIcon?.id)
             },
-            onToggleDragLock = { viewModel.pointerManager.toggleDragLock() },
-            onMoveTouchpad = { dx, dy -> viewModel.pointerManager.moveTouchpad(dx, dy) },
-            onHideTouchpad = {
-                viewModel.pointerManager.setShowTouchpad(false)
-                scope.launch { viewModel.themeManager.update { it.copy(showOnScreenTouchpad = false) } }
+            onTogglePointerVisible = { viewModel.togglePointerVisible() },
+            onToggleMouseOnlyMode = { viewModel.toggleMouseOnlyMode() },
+            onPersistControlBallState = { expanded, xFrac, yFrac ->
+                viewModel.persistControlBallState(expanded, xFrac, yFrac)
             }
         )
     }

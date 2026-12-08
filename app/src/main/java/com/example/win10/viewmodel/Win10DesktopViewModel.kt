@@ -104,6 +104,9 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
     private val _statusToast = MutableStateFlow<String?>(null)
     val statusToast: StateFlow<String?> = _statusToast.asStateFlow()
 
+    private val _stagedWallpaperUri = MutableStateFlow<String?>(null)
+    val stagedWallpaperUri: StateFlow<String?> = _stagedWallpaperUri.asStateFlow()
+
     init {
         viewModelScope.launch {
             accountManager.initialize()
@@ -112,8 +115,14 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
             startMenuManager.initialize()
             loadPersistedAppData()
             val theme = themeManager.state.value
-            pointerManager.setEnabled(theme.pointerEnabled)
-            pointerManager.setShowTouchpad(theme.showOnScreenTouchpad)
+            pointerManager.restorePersistedState(
+                enabled = theme.pointerEnabled,
+                mouseOnlyMode = theme.mouseOnlyMode,
+                showControlBall = theme.showOnScreenTouchpad,
+                expanded = theme.controlBallExpanded,
+                xFraction = theme.controlBallXFraction,
+                yFraction = theme.controlBallYFraction
+            )
             notificationManager.refreshTelemetry()
         }
 
@@ -336,20 +345,63 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
         persistCalendarEvents(next)
     }
 
+    fun toggleMouseOnlyMode() {
+        val next = !pointerManager.state.value.mouseOnlyMode
+        pointerManager.setMouseOnlyMode(next)
+        viewModelScope.launch {
+            themeManager.update {
+                it.copy(
+                    mouseOnlyMode = next,
+                    pointerEnabled = if (next) true else it.pointerEnabled,
+                    showOnScreenTouchpad = if (next) true else it.showOnScreenTouchpad
+                )
+            }
+        }
+        showToast(if (next) "PC Mouse-Only Mode ON — Desktop touch disabled" else "PC Mouse-Only Mode OFF — Touch restored")
+    }
+
+    fun togglePointerVisible() {
+        val next = !pointerManager.state.value.enabled
+        pointerManager.setEnabled(next)
+        viewModelScope.launch {
+            themeManager.update {
+                it.copy(
+                    pointerEnabled = next,
+                    mouseOnlyMode = if (!next) false else it.mouseOnlyMode
+                )
+            }
+        }
+    }
+
+    fun persistControlBallState(expanded: Boolean, xFrac: Float, yFrac: Float) {
+        viewModelScope.launch {
+            themeManager.update {
+                it.copy(
+                    controlBallExpanded = expanded,
+                    controlBallXFraction = xFrac.coerceIn(0.02f, 0.94f),
+                    controlBallYFraction = yFrac.coerceIn(0.04f, 0.84f)
+                )
+            }
+        }
+    }
+
     fun handleSafFolderSelected(uri: Uri?) {
-        if (uri == null) return
+        if (uri == null) {
+            showToast("Folder authorization cancelled")
+            return
+        }
         viewModelScope.launch {
             fileSystemManager.setAuthorizedSafTree(uri)
-                .onSuccess {
-                    showToast("Android folder connected via Storage Access Framework")
+                .onSuccess { mount ->
+                    showToast("Connected '${mount.label}' via Storage Access Framework")
                     notificationManager.pushNotification(
                         Win10AppId.FILE_EXPLORER,
                         "Storage connected",
-                        "Authorized Android folder is now accessible in File Explorer."
+                        "Authorized Android folder '${mount.label}' is ready in File Explorer."
                     )
                 }
                 .onFailure {
-                    showToast(it.localizedMessage ?: "Could not access selected folder")
+                    showToast(it.localizedMessage ?: "Permission denied or unable to access selected folder")
                 }
         }
     }
@@ -357,13 +409,35 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
     fun handleCustomWallpaperSelected(uri: Uri?) {
         if (uri == null) return
         viewModelScope.launch {
+            fileSystemManager.saveCustomWallpaperCopy(uri)
+                .onSuccess { localFileUri ->
+                    _stagedWallpaperUri.value = localFileUri
+                    showToast("Wallpaper loaded into preview — tap Apply Wallpaper to set")
+                }
+                .onFailure {
+                    showToast(it.localizedMessage ?: "Could not load selected image")
+                }
+        }
+    }
+
+    fun applyWallpaperCustomization(
+        wallpaper: com.example.win10.model.Win10Wallpaper,
+        fitMode: com.example.win10.model.WallpaperFitMode,
+        customUri: String?
+    ) {
+        viewModelScope.launch {
             themeManager.update {
                 it.copy(
-                    wallpaper = com.example.win10.model.Win10Wallpaper.CUSTOM_URI,
-                    customWallpaperUri = uri.toString()
+                    wallpaper = wallpaper,
+                    wallpaperFitMode = fitMode,
+                    customWallpaperUri = if (wallpaper == com.example.win10.model.Win10Wallpaper.CUSTOM_URI) {
+                        customUri ?: it.customWallpaperUri
+                    } else {
+                        it.customWallpaperUri
+                    }
                 )
             }
-            showToast("Desktop wallpaper updated")
+            showToast("Desktop wallpaper saved (${fitMode.label})")
         }
     }
 

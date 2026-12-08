@@ -58,15 +58,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.runtime.LaunchedEffect
 import com.example.win10.manager.ApplicationRegistry
 import com.example.win10.manager.FileSystemManager
 import com.example.win10.model.ScreenOrientationPref
 import com.example.win10.model.TaskbarSearchMode
+import com.example.win10.model.WallpaperFitMode
 import com.example.win10.model.Win10AccentColor
 import com.example.win10.model.Win10Wallpaper
 import com.example.win10.theme.LocalWin10Colors
 import com.example.win10.ui.shell.UserAccountAvatar
 import com.example.win10.ui.shell.Win10AppBadgeIcon
+import com.example.win10.ui.shell.Win10WallpaperRenderer
 import com.example.win10.viewmodel.Win10DesktopViewModel
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -188,12 +192,20 @@ fun SettingsApp(
                 }
 
                 Win10SettingsCategory.DEVICES -> {
-                    SettingsBadgeHeader("Mouse Pointer & Virtual Keyboard", isAndroidNative = false)
-                    SettingSwitchRow("Enable On-Screen PC Pointer", personalization.pointerEnabled) { enabled ->
-                        viewModel.pointerManager.setEnabled(enabled)
-                        scope.launch { viewModel.themeManager.update { it.copy(pointerEnabled = enabled) } }
+                    val pointerState by viewModel.pointerManager.state.collectAsState()
+                    SettingsBadgeHeader("PC Mouse Mode, Control Ball & Keyboard", isAndroidNative = false)
+                    SettingSwitchRow("PC Mouse-Only Mode (Disable Touch inside Desktop)", pointerState.mouseOnlyMode) {
+                        viewModel.toggleMouseOnlyMode()
                     }
-                    SettingSwitchRow("Show Floating Touchpad Controller", personalization.showOnScreenTouchpad) { show ->
+                    SettingSwitchRow("Show On-Screen PC Mouse Pointer", pointerState.enabled) { enabled ->
+                        viewModel.pointerManager.setEnabled(enabled)
+                        scope.launch {
+                            viewModel.themeManager.update {
+                                it.copy(pointerEnabled = enabled, mouseOnlyMode = if (!enabled) false else it.mouseOnlyMode)
+                            }
+                        }
+                    }
+                    SettingSwitchRow("Show Floating Mouse Control Ball", pointerState.showTouchpad) { show ->
                         viewModel.pointerManager.setShowTouchpad(show)
                         scope.launch { viewModel.themeManager.update { it.copy(showOnScreenTouchpad = show) } }
                     }
@@ -203,8 +215,8 @@ fun SettingsApp(
                         onValueChange = { v -> scope.launch { viewModel.themeManager.update { it.copy(cursorScale = v) } } },
                         valueRange = 0.8f..2.0f
                     )
-                    SettingsBadgeHeader("Android Bluetooth & Input Hardware", isAndroidNative = true)
-                    Text("External Bluetooth/USB mice and physical keyboards work automatically when paired in Android.", style = MaterialTheme.typography.bodySmall, color = winColors.textSecondary)
+                    SettingsBadgeHeader("Android Bluetooth & USB OTG Mouse / Keyboard", isAndroidNative = true)
+                    Text("Physical Bluetooth and USB OTG mice move the pointer, left/right-click, drag, and scroll natively.", style = MaterialTheme.typography.bodySmall, color = winColors.textSecondary)
                     OutlinedButton(onClick = { viewModel.notificationManager.openAndroidSystemSetting(Settings.ACTION_BLUETOOTH_SETTINGS) }) {
                         Text("Open Android Bluetooth Settings")
                     }
@@ -253,19 +265,96 @@ fun SettingsApp(
                         }
                     }
 
-                    Text("Desktop Wallpaper", style = MaterialTheme.typography.labelLarge, color = winColors.textPrimary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val stagedCustomUri by viewModel.stagedWallpaperUri.collectAsState()
+                    var previewWallpaper by remember(personalization.wallpaper) { mutableStateOf(personalization.wallpaper) }
+                    var previewFitMode by remember(personalization.wallpaperFitMode) { mutableStateOf(personalization.wallpaperFitMode) }
+                    var previewCustomUri by remember(personalization.customWallpaperUri) { mutableStateOf(personalization.customWallpaperUri) }
+
+                    LaunchedEffect(stagedCustomUri) {
+                        if (!stagedCustomUri.isNullOrBlank()) {
+                            previewCustomUri = stagedCustomUri
+                            previewWallpaper = Win10Wallpaper.CUSTOM_URI
+                        }
+                    }
+
+                    Text("Desktop Background Preview", style = MaterialTheme.typography.labelLarge, color = winColors.textPrimary)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(148.dp)
+                            .border(2.dp, winColors.accent)
+                            .testTag("wallpaper_preview_box")
+                    ) {
+                        Win10WallpaperRenderer(
+                            wallpaper = previewWallpaper,
+                            customWallpaperUri = previewCustomUri,
+                            fitMode = previewFitMode,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        // Mini Windows 10 taskbar bar inside preview
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(16.dp)
+                                .background(Color(0xD910151E))
+                        )
+                        Text(
+                            text = "${previewWallpaper.label} • ${previewFitMode.label}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(6.dp)
+                                .background(Color(0xB3000000))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+
+                    Text("Built-in Wallpapers", style = MaterialTheme.typography.labelLarge, color = winColors.textPrimary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Win10Wallpaper.entries.filter { it != Win10Wallpaper.CUSTOM_URI }.forEach { wp ->
-                            val active = personalization.wallpaper == wp
-                            OutlinedButton(onClick = {
-                                scope.launch { viewModel.themeManager.update { it.copy(wallpaper = wp) } }
-                            }) {
+                            val active = previewWallpaper == wp
+                            OutlinedButton(onClick = { previewWallpaper = wp }) {
                                 Text(if (active) "✓ ${wp.label}" else wp.label, style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
-                    OutlinedButton(onClick = onRequestCustomWallpaper) {
-                        Text("Browse Custom Wallpaper (Android Photo Picker)")
+
+                    Text("Choose a Fit", style = MaterialTheme.typography.labelLarge, color = winColors.textPrimary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        WallpaperFitMode.entries.forEach { mode ->
+                            val active = previewFitMode == mode
+                            OutlinedButton(
+                                onClick = { previewFitMode = mode },
+                                modifier = Modifier.testTag("wallpaper_fit_${mode.id}")
+                            ) {
+                                Text(if (active) "✓ ${mode.label}" else mode.label, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = onRequestCustomWallpaper,
+                            modifier = Modifier.testTag("wallpaper_browse_button")
+                        ) {
+                            Text("Browse Device Image (JPG/PNG/WEBP)")
+                        }
+                        Button(
+                            onClick = {
+                                viewModel.applyWallpaperCustomization(previewWallpaper, previewFitMode, previewCustomUri)
+                            },
+                            modifier = Modifier.testTag("wallpaper_apply_button")
+                        ) {
+                            Text("Apply Wallpaper")
+                        }
                     }
 
                     Text("Taskbar Search Bar", style = MaterialTheme.typography.labelLarge, color = winColors.textPrimary)

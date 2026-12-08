@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="win10_workspace" path="win10_workspace/" />
+    <files-path name="win10_wallpapers" path="win10_wallpapers/" />
+    <cache-path name="cache" path="." />
+</paths>

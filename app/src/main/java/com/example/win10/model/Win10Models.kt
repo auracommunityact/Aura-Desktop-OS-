@@ -32,6 +32,17 @@ enum class SnapMode {
     MAXIMIZED
 }
 
+enum class ResizeEdge {
+    TOP,
+    BOTTOM,
+    LEFT,
+    RIGHT,
+    TOP_LEFT,
+    TOP_RIGHT,
+    BOTTOM_LEFT,
+    BOTTOM_RIGHT
+}
+
 data class DesktopWindowState(
     val id: String = UUID.randomUUID().toString(),
     val appId: Win10AppId,
@@ -113,11 +124,20 @@ enum class ScreenOrientationPref(val label: String) {
     PORTRAIT("Portrait")
 }
 
+enum class WallpaperFitMode(val id: String, val label: String) {
+    FILL("fill", "Fill"),
+    FIT("fit", "Fit"),
+    STRETCH("stretch", "Stretch"),
+    TILE("tile", "Tile"),
+    CENTER("center", "Center")
+}
+
 data class PersonalizationState(
     val isDarkMode: Boolean = true,
     val accentColor: Win10AccentColor = Win10AccentColor.WINDOWS_BLUE,
     val wallpaper: Win10Wallpaper = Win10Wallpaper.WIN10_BLUE,
     val customWallpaperUri: String? = null,
+    val wallpaperFitMode: WallpaperFitMode = WallpaperFitMode.FILL,
     val showDesktopIcons: Boolean = true,
     val taskbarSearchMode: TaskbarSearchMode = TaskbarSearchMode.BOX,
     val taskbarCompact: Boolean = false,
@@ -126,6 +146,10 @@ data class PersonalizationState(
     val orientationPref: ScreenOrientationPref = ScreenOrientationPref.LANDSCAPE,
     val showOnScreenTouchpad: Boolean = true,
     val pointerEnabled: Boolean = true,
+    val mouseOnlyMode: Boolean = false,
+    val controlBallExpanded: Boolean = false,
+    val controlBallXFraction: Float = 0.88f,
+    val controlBallYFraction: Float = 0.72f,
     val useNativeKeyboardFallback: Boolean = false
 )
 
@@ -134,11 +158,16 @@ enum class CursorShape {
     HAND,
     TEXT_IBEAM,
     MOVE,
-    RESIZE_NWSE
+    RESIZE_NWSE,
+    RESIZE_NESW,
+    RESIZE_EW,
+    RESIZE_NS,
+    LOADING
 }
 
 data class PointerState(
     val enabled: Boolean = true,
+    val mouseOnlyMode: Boolean = false,
     val xPx: Float = 420f,
     val yPx: Float = 240f,
     val shape: CursorShape = CursorShape.ARROW,
@@ -146,6 +175,9 @@ data class PointerState(
     val isDragLocked: Boolean = false,
     val isHoveringExternalMouse: Boolean = false,
     val showTouchpad: Boolean = true,
+    val controlBallExpanded: Boolean = false,
+    val controlBallXFraction: Float = 0.88f,
+    val controlBallYFraction: Float = 0.72f,
     val touchpadX: Float = 24f,
     val touchpadY: Float = 24f
 )
@@ -215,12 +247,26 @@ data class FileClipboardState(
     val operation: ClipboardOp = ClipboardOp.COPY
 )
 
+enum class FileSortField(val label: String) {
+    NAME("Name"),
+    DATE("Date modified"),
+    SIZE("Size"),
+    TYPE("Type")
+}
+
+data class SafMountInfo(
+    val uriString: String,
+    val label: String,
+    val isWritable: Boolean
+)
+
 data class StorageVolumeInfo(
     val label: String,
     val mountLabel: String,
     val totalBytes: Long,
     val freeBytes: Long,
     val isRealAndroidStorage: Boolean,
+    val isRemovableSd: Boolean = false,
     val pathOrUri: String
 )
 
