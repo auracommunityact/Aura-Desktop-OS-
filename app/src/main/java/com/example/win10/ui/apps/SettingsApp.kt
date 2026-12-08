@@ -1,0 +1,476 @@
+package com.example.win10.ui.apps
+
+import android.os.Build
+import android.provider.Settings
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccessibilityNew
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.SecurityUpdateGood
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.example.win10.manager.ApplicationRegistry
+import com.example.win10.manager.FileSystemManager
+import com.example.win10.model.ScreenOrientationPref
+import com.example.win10.model.TaskbarSearchMode
+import com.example.win10.model.Win10AccentColor
+import com.example.win10.model.Win10Wallpaper
+import com.example.win10.theme.LocalWin10Colors
+import com.example.win10.ui.shell.UserAccountAvatar
+import com.example.win10.ui.shell.Win10AppBadgeIcon
+import com.example.win10.viewmodel.Win10DesktopViewModel
+import kotlinx.coroutines.launch
+import java.util.Locale
+import java.util.TimeZone
+
+enum class Win10SettingsCategory(val label: String, val icon: ImageVector) {
+    SYSTEM("System", Icons.Filled.Computer),
+    DEVICES("Devices", Icons.Filled.Devices),
+    NETWORK("Network & Internet", Icons.Filled.Wifi),
+    PERSONALIZATION("Personalization", Icons.Filled.Brush),
+    APPS("Apps", Icons.Filled.Apps),
+    ACCOUNTS("Accounts", Icons.Filled.Person),
+    TIME_LANGUAGE("Time & Language", Icons.Filled.Language),
+    GAMING("Gaming", Icons.Filled.SportsEsports),
+    EASE_OF_ACCESS("Ease of Access", Icons.Filled.AccessibilityNew),
+    PRIVACY("Privacy", Icons.Filled.Lock),
+    UPDATE_SECURITY("Update & Security", Icons.Filled.SecurityUpdateGood)
+}
+
+@Composable
+fun SettingsApp(
+    viewModel: Win10DesktopViewModel,
+    initialCategoryRaw: String?,
+    onRequestCustomWallpaper: () -> Unit
+) {
+    val winColors = LocalWin10Colors.current
+    val scope = rememberCoroutineScope()
+    val personalization by viewModel.themeManager.state.collectAsState()
+    val accountState by viewModel.accountManager.state.collectAsState()
+    val telemetry by viewModel.notificationManager.telemetry.collectAsState()
+
+    var selectedCategory by remember(initialCategoryRaw) {
+        mutableStateOf(
+            Win10SettingsCategory.entries.firstOrNull { it.name.equals(initialCategoryRaw, ignoreCase = true) }
+                ?: Win10SettingsCategory.PERSONALIZATION
+        )
+    }
+
+    Row(modifier = Modifier.fillMaxSize().background(winColors.windowBg)) {
+        // Left category navigation
+        LazyColumn(
+            modifier = Modifier
+                .width(196.dp)
+                .fillMaxHeight()
+                .background(winColors.windowSurface)
+                .border(1.dp, winColors.divider)
+                .padding(vertical = 8.dp)
+        ) {
+            item {
+                Text(
+                    "Settings",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = winColors.textPrimary,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+            items(Win10SettingsCategory.entries) { cat ->
+                val isSelected = cat == selectedCategory
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(if (isSelected) winColors.selectionBg else Color.Transparent)
+                        .clickable { selectedCategory = cat }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("settings_cat_${cat.name.lowercase()}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(cat.icon, contentDescription = cat.label, tint = if (isSelected) winColors.accentLight else winColors.textSecondary, modifier = Modifier.size(18.dp))
+                    Text(cat.label, style = MaterialTheme.typography.bodySmall, color = winColors.textPrimary)
+                }
+            }
+        }
+
+        // Right detail pane
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState())
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(selectedCategory.label, style = MaterialTheme.typography.headlineMedium, color = winColors.textPrimary)
+            HorizontalDivider(color = winColors.divider)
+
+            when (selectedCategory) {
+                Win10SettingsCategory.SYSTEM -> {
+                    SettingsBadgeHeader("Simulated OS Display & Orientation", isAndroidNative = false)
+                    Text("Display Scale: ${(personalization.displayScale * 100).toInt()}%", style = MaterialTheme.typography.bodySmall, color = winColors.textPrimary)
+                    Slider(
+                        value = personalization.displayScale,
+                        onValueChange = { v -> scope.launch { viewModel.themeManager.update { it.copy(displayScale = v) } } },
+                        valueRange = 0.85f..1.35f
+                    )
+                    Text("Screen Orientation", style = MaterialTheme.typography.labelLarge, color = winColors.textPrimary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ScreenOrientationPref.entries.forEach { pref ->
+                            val active = personalization.orientationPref == pref
+                            OutlinedButton(onClick = {
+                                scope.launch { viewModel.themeManager.update { it.copy(orientationPref = pref) } }
+                            }) {
+                                Text(if (active) "✓ ${pref.label}" else pref.label, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                    SettingsBadgeHeader("Android Host Device Info", isAndroidNative = true)
+                    Text("Device: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})", style = MaterialTheme.typography.bodySmall, color = winColors.textSecondary)
+                    Text("Storage: ${FileSystemManager.formatBytes(telemetry.internalFreeBytes)} free of ${FileSystemManager.formatBytes(telemetry.internalTotalBytes)}", style = MaterialTheme.typography.bodySmall, color = winColors.textSecondary)
+                    Text("Memory: ${FileSystemManager.formatBytes(telemetry.availableRamBytes)} available of ${FileSystemManager.formatBytes(telemetry.totalRamBytes)}", style = MaterialTheme.typography.bodySmall, color = winColors.textSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { viewModel.notificationManager.openAndroidSystemSetting(Settings.ACTION_DISPLAY_SETTINGS) }) {
+                            Text("Android Display Settings")
+                        }
+                        OutlinedButton(onClick = { viewModel.notificationManager.openAndroidSystemSetting(Settings.ACTION_SOUND_SETTINGS) }) {
+                            Text("Android Sound Settings")
+                        }
+                    }
+                }
+
+                Win10SettingsCategory.DEVICES -> {
+                    SettingsBadgeHeader("Mouse Pointer & Virtual Keyboard", isAndroidNative = false)
+                    SettingSwitchRow("Enable On-Screen PC Pointer", personalization.pointerEnabled) { enabled ->
+                        viewModel.pointerManager.setEnabled(enabled)
+                        scope.launch { viewModel.themeManager.update { it.copy(pointerEnabled = enabled) } }
+                    }
+                    SettingSwitchRow("Show Floating Touchpad Controller", personalization.showOnScreenTouchpad) { show ->
+                        viewModel.pointerManager.setShowTouchpad(show)
+                        scope.launch { viewModel.themeManager.update { it.copy(showOnScreenTouchpad = show) } }
+                    }
+                    Text("Cursor Size: ${(personalization.cursorScale * 100).toInt()}%", style = MaterialTheme.typography.bodySmall, color = winColors.textPrimary)
+                    Slider(
+                        value = personalization.cursorScale,
+                        onValueChange = { v -> scope.launch { viewModel.themeManager.update { it.copy(cursorScale = v) } } },
+                        valueRange = 0.8f..2.0f
+                    )
+                    SettingsBadgeHeader("Android Bluetooth & Input Hardware", isAndroidNative = true)
+                    Text("External Bluetooth/USB mice and physical keyboards work automatically when paired in Android.", style = MaterialTheme.typography.bodySmall, color = winColors.textSecondary)
+                    OutlinedButton(onClick = { viewModel.notificationManager.openAndroidSystemSetting(Settings.ACTION_BLUETOOTH_SETTINGS) }) {
+                        Text("Open Android Bluetooth Settings")
+                    }
+                }
+
+                Win10SettingsCategory.NETWORK -> {
+                    SettingsBadgeHeader("Android Network Status", isAndroidNative = true)
+                    Text("Current Status: ${telemetry.networkLabel}", style = MaterialTheme.typography.titleMedium, color = winColors.accentLight)
+                    Text("Android security policy requires system Settings to switch Wi-Fi SSIDs or Airplane Mode.", style = MaterialTheme.typography.bodySmall, color = winColors.textSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { viewModel.notificationManager.openAndroidSystemSetting(Settings.ACTION_WIFI_SETTINGS) }) {
+                            Text("Android Wi-Fi Settings")
+                        }
+                        OutlinedButton(onClick = { viewModel.notificationManager.openAndroidSystemSetting(Settings.ACTION_WIRELESS_SETTINGS) }) {
+                            Text("Network & VPN Settings")
+                        }
+                    }
+                }
+
+                Win10SettingsCategory.PERSONALIZATION -> {
+                    SettingsBadgeHeader("Theme, Accent & Wallpaper", isAndroidNative = false)
+                    SettingSwitchRow("Dark Mode (Windows 10 Dark Theme)", personalization.isDarkMode) { dark ->
+                        scope.launch { viewModel.themeManager.update { it.copy(isDarkMode = dark) } }
+                    }
+                    SettingSwitchRow("Show Desktop Icons", personalization.showDesktopIcons) { show ->
+                        scope.launch { viewModel.themeManager.update { it.copy(showDesktopIcons = show) } }
+                    }
+                    SettingSwitchRow("Compact Taskbar", personalization.taskbarCompact) { compact ->
+                        scope.launch { viewModel.themeManager.update { it.copy(taskbarCompact = compact) } }
+                    }
+
+                    Text("Accent Color", style = MaterialTheme.typography.labelLarge, color = winColors.textPrimary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Win10AccentColor.entries.forEach { colorOpt ->
+                            val active = personalization.accentColor == colorOpt
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .background(colorOpt.toColor())
+                                    .border(if (active) 3.dp else 1.dp, if (active) Color.White else Color.Black.copy(alpha = 0.4f))
+                                    .clickable {
+                                        scope.launch { viewModel.themeManager.update { it.copy(accentColor = colorOpt) } }
+                                    }
+                                    .testTag("settings_accent_${colorOpt.id}")
+                            )
+                        }
+                    }
+
+                    Text("Desktop Wallpaper", style = MaterialTheme.typography.labelLarge, color = winColors.textPrimary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Win10Wallpaper.entries.filter { it != Win10Wallpaper.CUSTOM_URI }.forEach { wp ->
+                            val active = personalization.wallpaper == wp
+                            OutlinedButton(onClick = {
+                                scope.launch { viewModel.themeManager.update { it.copy(wallpaper = wp) } }
+                            }) {
+                                Text(if (active) "✓ ${wp.label}" else wp.label, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                    OutlinedButton(onClick = onRequestCustomWallpaper) {
+                        Text("Browse Custom Wallpaper (Android Photo Picker)")
+                    }
+
+                    Text("Taskbar Search Bar", style = MaterialTheme.typography.labelLarge, color = winColors.textPrimary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TaskbarSearchMode.entries.forEach { mode ->
+                            val active = personalization.taskbarSearchMode == mode
+                            OutlinedButton(onClick = {
+                                scope.launch { viewModel.themeManager.update { it.copy(taskbarSearchMode = mode) } }
+                            }) {
+                                Text(if (active) "✓ ${mode.label}" else mode.label, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+
+                Win10SettingsCategory.APPS -> {
+                    SettingsBadgeHeader("Built-in Aura Desktop OS Applications (${ApplicationRegistry.allApps.size})", isAndroidNative = false)
+                    ApplicationRegistry.allApps.forEach { reg ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(winColors.windowSurface)
+                                .border(1.dp, winColors.divider)
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Win10AppBadgeIcon(appId = reg.appId, size = 26.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(reg.displayName, style = MaterialTheme.typography.bodyMedium, color = winColors.textPrimary)
+                                Text(reg.description, style = MaterialTheme.typography.labelSmall, color = winColors.textSecondary)
+                            }
+                            OutlinedButton(onClick = { viewModel.launchApp(reg.appId) }) {
+                                Text("Open")
+                            }
+                        }
+                    }
+                }
+
+                Win10SettingsCategory.ACCOUNTS -> {
+                    val activeAcc = accountState.activeAccount
+                    SettingsBadgeHeader("Local PC Account (Offline PBKDF2-SHA256)", isAndroidNative = false)
+                    if (activeAcc != null) {
+                        var editName by remember(activeAcc.id) { mutableStateOf(activeAcc.displayName) }
+                        var editAvatar by remember(activeAcc.id) { mutableIntStateOf(activeAcc.avatarIndex) }
+                        var newPin by remember { mutableStateOf("") }
+                        var newUserName by remember { mutableStateOf("") }
+                        var newUserPwd by remember { mutableStateOf("") }
+
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            UserAccountAvatar(avatarIndex = editAvatar, size = 56.dp)
+                            Column {
+                                Text(activeAcc.displayName, style = MaterialTheme.typography.titleLarge, color = winColors.textPrimary)
+                                Text("${if (activeAcc.isAdmin) "Administrator" else "Standard User"} • Local Offline Account", style = MaterialTheme.typography.bodySmall, color = winColors.textSecondary)
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (i in 0..5) {
+                                Box(
+                                    modifier = Modifier
+                                        .clickable { editAvatar = i }
+                                        .border(if (editAvatar == i) 2.dp else 0.dp, winColors.accent)
+                                        .padding(2.dp)
+                                ) { UserAccountAvatar(avatarIndex = i, size = 34.dp) }
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(value = editName, onValueChange = { editName = it }, label = { Text("Display Name") }, singleLine = true, modifier = Modifier.weight(1f))
+                            Button(onClick = {
+                                scope.launch {
+                                    viewModel.accountManager.updateProfile(activeAcc.id, editName, editAvatar)
+                                        .onSuccess { viewModel.showToast("Profile updated") }
+                                }
+                            }) { Text("Save Profile") }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = newPin,
+                                onValueChange = { if (it.all { c -> c.isDigit() } && it.length <= 8) newPin = it },
+                                label = { Text("Update Quick PIN (leave blank to remove)") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(onClick = {
+                                scope.launch {
+                                    viewModel.accountManager.updatePin(activeAcc.id, newPin.ifBlank { null })
+                                        .onSuccess { newPin = ""; viewModel.showToast("PIN updated") }
+                                        .onFailure { viewModel.showToast(it.localizedMessage ?: "Invalid PIN") }
+                                }
+                            }) { Text("Set PIN") }
+                        }
+
+                        HorizontalDivider(color = winColors.divider)
+                        Text("Add Another Local User (Switch User)", style = MaterialTheme.typography.labelLarge, color = winColors.textPrimary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(value = newUserName, onValueChange = { newUserName = it }, label = { Text("New User Name") }, singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = newUserPwd, onValueChange = { newUserPwd = it }, label = { Text("Password (4+)") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.weight(1f))
+                            Button(onClick = {
+                                scope.launch {
+                                    viewModel.accountManager.createAccount(newUserName, newUserPwd, newUserPwd, null, (accountState.accounts.size % 6), autoSignIn = false)
+                                        .onSuccess {
+                                            newUserName = ""
+                                            newUserPwd = ""
+                                            viewModel.showToast("Added local account ${it.displayName}")
+                                        }
+                                        .onFailure { viewModel.showToast(it.localizedMessage ?: "Could not add user") }
+                                }
+                            }) { Text("Add") }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { viewModel.lockSession() }) { Text("Lock PC") }
+                            OutlinedButton(onClick = { viewModel.signOutAndResetSession() }) { Text("Sign Out / Switch User") }
+                        }
+                    }
+                }
+
+                Win10SettingsCategory.TIME_LANGUAGE -> {
+                    SettingsBadgeHeader("System Locale & Time Zone", isAndroidNative = true)
+                    Text("Locale: ${Locale.getDefault().displayName}", style = MaterialTheme.typography.bodyMedium, color = winColors.textPrimary)
+                    Text("Time Zone: ${TimeZone.getDefault().id}", style = MaterialTheme.typography.bodyMedium, color = winColors.textPrimary)
+                    OutlinedButton(onClick = { viewModel.notificationManager.openAndroidSystemSetting(Settings.ACTION_DATE_SETTINGS) }) {
+                        Text("Open Android Date & Time Settings")
+                    }
+                }
+
+                Win10SettingsCategory.GAMING -> {
+                    SettingsBadgeHeader("Focus & Performance Simulation", isAndroidNative = false)
+                    SettingSwitchRow("Focus Assist (Suppress desktop notifications)", telemetry.focusAssistEnabled) {
+                        viewModel.notificationManager.toggleFocusAssist()
+                    }
+                    Text("Hardware CPU/GPU overclocking is managed by Android and cannot be overridden by apps.", style = MaterialTheme.typography.bodySmall, color = winColors.textSecondary)
+                }
+
+                Win10SettingsCategory.EASE_OF_ACCESS -> {
+                    SettingsBadgeHeader("On-Screen Keyboard & Accessibility", isAndroidNative = false)
+                    SettingSwitchRow("Prefer Android Native Keyboard Fallback", personalization.useNativeKeyboardFallback) { v ->
+                        scope.launch { viewModel.themeManager.update { it.copy(useNativeKeyboardFallback = v) } }
+                    }
+                    Button(onClick = { viewModel.keyboardManager.toggleVisibility() }) {
+                        Text("Toggle Windows 10 On-Screen Keyboard")
+                    }
+                    OutlinedButton(onClick = { viewModel.notificationManager.openAndroidSystemSetting(Settings.ACTION_ACCESSIBILITY_SETTINGS) }) {
+                        Text("Open Android Accessibility Settings")
+                    }
+                }
+
+                Win10SettingsCategory.PRIVACY -> {
+                    SettingsBadgeHeader("Storage & Security Transparency", isAndroidNative = true)
+                    Text("• Passwords and PINs are hashed locally with salted PBKDF2-HMAC-SHA256.", style = MaterialTheme.typography.bodySmall, color = winColors.textPrimary)
+                    Text("• Device files are accessed only via Android Storage Access Framework (SAF) folders you explicitly authorize.", style = MaterialTheme.typography.bodySmall, color = winColors.textPrimary)
+                    Text("• Virtual Workspace stays inside Android app-private sandbox storage.", style = MaterialTheme.typography.bodySmall, color = winColors.textPrimary)
+                    OutlinedButton(onClick = { viewModel.notificationManager.openAndroidSystemSetting(Settings.ACTION_PRIVACY_SETTINGS) }) {
+                        Text("Open Android Privacy Settings")
+                    }
+                }
+
+                Win10SettingsCategory.UPDATE_SECURITY -> {
+                    SettingsBadgeHeader("Aura Desktop OS Version & Integrity", isAndroidNative = false)
+                    Text("Aura Desktop OS — Windows 10 PC Simulator", style = MaterialTheme.typography.titleMedium, color = winColors.textPrimary, fontWeight = FontWeight.SemiBold)
+                    Text("Developer: Aura Community ACT", style = MaterialTheme.typography.bodySmall, color = winColors.textSecondary)
+                    Text("Package: com.auracommunityact.auradesktop • Edition: PC Simulator v1.0", style = MaterialTheme.typography.bodySmall, color = winColors.textSecondary)
+                    Text("Status: Up to date • Local sandbox active", style = MaterialTheme.typography.bodySmall, color = Color(0xFF4ADE80))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsBadgeHeader(title: String, isAndroidNative: Boolean) {
+    val winColors = LocalWin10Colors.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium, color = winColors.textPrimary)
+        Text(
+            text = if (isAndroidNative) "ANDROID DEVICE" else "SIMULATED OS",
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            modifier = Modifier
+                .background(if (isAndroidNative) Color(0xFF107C10) else winColors.accent)
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+
+@Composable
+private fun SettingSwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val winColors = LocalWin10Colors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(winColors.windowSurface)
+            .border(1.dp, winColors.divider)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = winColors.textPrimary)
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}

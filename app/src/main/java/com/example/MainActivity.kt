@@ -4,22 +4,37 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import com.example.di.AppContainer
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.example.security.configureAppCheck
-import com.example.ui.navigation.AuraAppRoot
+import com.example.win10.ui.shell.Win10SimulatorRoot
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Mandatory: Configure Firebase App Check with launch intent before UI or ViewModels initialize.
+        // Preserve existing Firebase App Check initialization for compatibility
         configureAppCheck(this, intent)
 
         enableEdgeToEdge()
-        val appContainer = AppContainer(applicationContext)
+        configureImmersiveDesktopMode()
 
         setContent {
-            AuraAppRoot(container = appContainer)
+            Win10SimulatorRoot()
         }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            configureImmersiveDesktopMode()
+        }
+    }
+
+    private fun configureImmersiveDesktopMode() {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.statusBars())
     }
 }
