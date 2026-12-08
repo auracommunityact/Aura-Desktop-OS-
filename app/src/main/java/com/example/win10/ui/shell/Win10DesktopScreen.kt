@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,9 +34,15 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -77,8 +84,11 @@ import com.example.win10.manager.CorexHardwareKeyBus
 import com.example.win10.manager.CorexKeyboardShortcuts
 import com.example.win10.manager.CorexShortcutAction
 import com.example.win10.manager.CorexTouchGestureStateMachine
+import com.example.win10.manager.DesktopManager
 import com.example.win10.manager.PointerGestureAction
 import com.example.win10.model.ActiveFlyout
+import com.example.win10.model.CursorShape
+import com.example.win10.model.DesktopIconSizePreset
 import com.example.win10.model.DesktopSessionPhase
 import com.example.win10.model.FileEntry
 import com.example.win10.model.ScreenOrientationPref
@@ -264,6 +274,11 @@ private fun Win10ActiveDesktopShell(
     var pendingImportDest by remember { mutableStateOf("Documents") }
     var searchMatchingFiles by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
     var desktopFlash by remember { mutableStateOf(false) }
+    var showViewSubmenu by remember { mutableStateOf(false) }
+    var showSortSubmenu by remember { mutableStateOf(false) }
+    var showCustomIconSizeDialog by remember { mutableStateOf(false) }
+    var showDesktopNewFolderDialog by remember { mutableStateOf(false) }
+    var desktopNewFolderName by remember { mutableStateOf("") }
 
     // Android Storage Access Framework & zero-permission Photo Picker launchers
     val safFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -349,9 +364,16 @@ private fun Win10ActiveDesktopShell(
 
     LaunchedEffect(searchQuery, activeFlyout) {
         if (activeFlyout == ActiveFlyout.SEARCH && searchQuery.isNotBlank()) {
-            searchMatchingFiles = viewModel.fileSystemManager.searchVirtualFiles(searchQuery)
+            searchMatchingFiles = viewModel.fileSystemManager.searchAllDeviceFiles(searchQuery)
         } else {
             searchMatchingFiles = emptyList()
+        }
+    }
+
+    LaunchedEffect(contextMenu.visible) {
+        if (!contextMenu.visible) {
+            showViewSubmenu = false
+            showSortSubmenu = false
         }
     }
 
@@ -464,12 +486,11 @@ private fun Win10ActiveDesktopShell(
                         }
                         if (!insideAnyWindow && yDp < workspaceHeightDp) {
                             viewModel.taskbarManager.closeFlyouts()
+                            val hitMetrics = DesktopManager.computeGridMetrics(latestIconScale, workspaceWidthDp, workspaceHeightDp)
                             val hitIcon = latestIcons.firstOrNull { icon ->
-                                val cellW = 86f * latestIconScale
-                                val cellH = 88f * latestIconScale
-                                val bx = 10f + icon.col * cellW
-                                val by = 12f + icon.row * cellH
-                                xDp in bx..(bx + cellW) && yDp in by..(by + cellH)
+                                val bx = 10f + icon.col * hitMetrics.cellWidthDp
+                                val by = 12f + icon.row * hitMetrics.cellHeightDp
+                                xDp in bx..(bx + hitMetrics.cellWidthDp) && yDp in by..(by + hitMetrics.cellHeightDp)
                             }
                             if (hitIcon != null) viewModel.desktopManager.selectIcon(hitIcon.id)
                             viewModel.desktopManager.showContextMenu(xDp, yDp, hitIcon?.id)
@@ -574,9 +595,13 @@ private fun Win10ActiveDesktopShell(
                                         executeGestureActions(actions)
                                         if (gestureMachine.isPrimaryWaitingForHold) {
                                             holdTimerJob?.cancel()
+                                            val waitMs = gestureMachine.effectiveDragHoldThresholdMs(settings) + 10L
                                             holdTimerJob = scope.launch {
-                                                delay(390L)
-                                                val holdActions = gestureMachine.onHoldTimeout(SystemClock.uptimeMillis())
+                                                delay(waitMs)
+                                                val holdActions = gestureMachine.onHoldTimeout(
+                                                    SystemClock.uptimeMillis(),
+                                                    latestPointerSettings
+                                                )
                                                 if (holdActions.isNotEmpty()) {
                                                     executeGestureActions(holdActions)
                                                 }
@@ -656,10 +681,16 @@ private fun Win10ActiveDesktopShell(
             ) {
                 Win10WallpaperBackground(personalization = personalization)
 
-                // Desktop Icons Layer
+                // Desktop Icons Layer — dynamically scaled (50%–200%) with automatic non-overlapping reflow
                 if (personalization.showDesktopIcons) {
-                    val cellW = 86f * iconScale
-                    val cellH = 88f * iconScale
+                    val gridMetrics = remember(iconScale, workspaceWidthDp, workspaceHeightDp) {
+                        DesktopManager.computeGridMetrics(iconScale, workspaceWidthDp, workspaceHeightDp)
+                    }
+                    LaunchedEffect(gridMetrics.maxCols, gridMetrics.maxRows) {
+                        viewModel.desktopManager.reflowToGrid(gridMetrics.maxCols, gridMetrics.maxRows)
+                    }
+                    val cellW = gridMetrics.cellWidthDp
+                    val cellH = gridMetrics.cellHeightDp
                     Box(modifier = Modifier.fillMaxSize().alpha(if (desktopFlash) 0.25f else 1f)) {
                         desktopIcons.forEach { icon ->
                             var dragX by remember(icon.id, icon.col) { mutableStateOf(0f) }
@@ -675,6 +706,18 @@ private fun Win10ActiveDesktopShell(
                                     .size(width = (cellW - 6f).dp, height = (cellH - 6f).dp)
                                     .background(if (icon.isSelected) winColors.accent.copy(alpha = 0.38f) else Color.Transparent)
                                     .border(1.dp, if (icon.isSelected) Color.White.copy(alpha = 0.7f) else Color.Transparent)
+                                    .pointerInput(icon.id) {
+                                        awaitPointerEventScope {
+                                            while (true) {
+                                                val ev = awaitPointerEvent()
+                                                if (ev.type == PointerEventType.Enter) {
+                                                    viewModel.pointerManager.setShape(CursorShape.HAND)
+                                                } else if (ev.type == PointerEventType.Exit) {
+                                                    viewModel.pointerManager.setShape(CursorShape.ARROW)
+                                                }
+                                            }
+                                        }
+                                    }
                                     .pointerInput(icon.id, icon.isSelected) {
                                         detectTapGestures(
                                             onTap = {
@@ -693,8 +736,11 @@ private fun Win10ActiveDesktopShell(
                                             }
                                         )
                                     }
-                                    .pointerInput(icon.id) {
+                                    .pointerInput(icon.id, cellW, cellH) {
                                         detectDragGestures(
+                                            onDragStart = {
+                                                viewModel.pointerManager.setShape(CursorShape.MOVE)
+                                            },
                                             onDrag = { change, amount ->
                                                 change.consume()
                                                 with(density) {
@@ -703,13 +749,18 @@ private fun Win10ActiveDesktopShell(
                                                 }
                                             },
                                             onDragEnd = {
+                                                viewModel.pointerManager.setShape(CursorShape.ARROW)
                                                 val newCol = ((baseX + dragX) / cellW).roundToInt()
                                                 val newRow = ((baseY + dragY) / cellH).roundToInt()
                                                 viewModel.desktopManager.moveIcon(icon.id, newCol, newRow)
                                                 dragX = 0f
                                                 dragY = 0f
                                             },
-                                            onDragCancel = { dragX = 0f; dragY = 0f }
+                                            onDragCancel = {
+                                                viewModel.pointerManager.setShape(CursorShape.ARROW)
+                                                dragX = 0f
+                                                dragY = 0f
+                                            }
                                         )
                                     }
                                     .padding(4.dp)
@@ -717,11 +768,13 @@ private fun Win10ActiveDesktopShell(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center
                             ) {
-                                Win10AppBadgeIcon(appId = icon.appId, size = (34f * iconScale).dp)
-                                Spacer(modifier = Modifier.height(4.dp))
+                                Win10AppBadgeIcon(appId = icon.appId, size = gridMetrics.iconGraphicDp.dp)
+                                Spacer(modifier = Modifier.height((4f * iconScale.coerceIn(0.6f, 1.4f)).dp))
                                 Text(
                                     text = icon.label,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = androidx.compose.ui.unit.TextUnit(gridMetrics.labelFontSp, androidx.compose.ui.unit.TextUnitType.Sp)
+                                    ),
                                     color = Color.White,
                                     textAlign = TextAlign.Center,
                                     maxLines = 2,
@@ -823,17 +876,17 @@ private fun Win10ActiveDesktopShell(
                     }
                 }
 
-                // Desktop Right-Click Context Menu
+                // Windows 10 Desktop Right-Click Context Menu (with View -> Large/Medium/Small/Custom Size, Sort By, Refresh, New Folder, Display Settings, Personalize)
                 if (contextMenu.visible) {
-                    val menuX = contextMenu.xDp.coerceIn(8f, (workspaceWidthDp - 220f).coerceAtLeast(8f))
-                    val menuY = contextMenu.yDp.coerceIn(8f, (workspaceHeightDp - 290f).coerceAtLeast(8f))
+                    val menuX = contextMenu.xDp.coerceIn(8f, (workspaceWidthDp - 240f).coerceAtLeast(8f))
+                    val menuY = contextMenu.yDp.coerceIn(8f, (workspaceHeightDp - 360f).coerceAtLeast(8f))
                     val targetIcon = desktopIcons.firstOrNull { it.id == contextMenu.targetIconId }
 
                     Column(
                         modifier = Modifier
                             .zIndex(7000f)
                             .offset { IntOffset(with(density) { menuX.dp.toPx().roundToInt() }, with(density) { menuY.dp.toPx().roundToInt() }) }
-                            .width(218.dp)
+                            .width(232.dp)
                             .background(winColors.flyoutBg)
                             .border(1.dp, winColors.divider)
                             .padding(vertical = 4.dp)
@@ -852,10 +905,86 @@ private fun Win10ActiveDesktopShell(
                             }
                             HorizontalDivider(color = winColors.divider, modifier = Modifier.padding(vertical = 3.dp))
                         }
-                        ContextMenuAction("Refresh Desktop (F5)") { viewModel.desktopManager.triggerRefresh() }
-                        ContextMenuAction("Sort Icons by Name") {
-                            viewModel.desktopManager.sortIconsByName()
+
+                        // View Submenu (Large, Medium, Small, Custom Size)
+                        ContextMenuAction(
+                            label = if (showViewSubmenu) "View  ▾" else "View  ▸",
+                            testTag = "context_menu_view"
+                        ) {
+                            showViewSubmenu = !showViewSubmenu
+                            showSortSubmenu = false
+                        }
+                        if (showViewSubmenu) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(winColors.windowSurfaceAlt.copy(alpha = 0.7f))
+                                    .padding(start = 14.dp)
+                            ) {
+                                val currentPreset = personalization.desktopIconSizePreset
+                                ContextMenuAction(
+                                    label = if (currentPreset == DesktopIconSizePreset.LARGE) "● Large Icons (140%)" else "   Large Icons",
+                                    testTag = "context_view_large"
+                                ) {
+                                    viewModel.setDesktopIconSize(DesktopIconSizePreset.LARGE)
+                                    viewModel.desktopManager.dismissContextMenu()
+                                }
+                                ContextMenuAction(
+                                    label = if (currentPreset == DesktopIconSizePreset.MEDIUM) "● Medium Icons (100%)" else "   Medium Icons",
+                                    testTag = "context_view_medium"
+                                ) {
+                                    viewModel.setDesktopIconSize(DesktopIconSizePreset.MEDIUM)
+                                    viewModel.desktopManager.dismissContextMenu()
+                                }
+                                ContextMenuAction(
+                                    label = if (currentPreset == DesktopIconSizePreset.SMALL) "● Small Icons (75%)" else "   Small Icons",
+                                    testTag = "context_view_small"
+                                ) {
+                                    viewModel.setDesktopIconSize(DesktopIconSizePreset.SMALL)
+                                    viewModel.desktopManager.dismissContextMenu()
+                                }
+                                ContextMenuAction(
+                                    label = if (currentPreset == DesktopIconSizePreset.CUSTOM) "● Custom Size (${(iconScale * 100).toInt()}%)..." else "   Custom Size...",
+                                    testTag = "context_view_custom"
+                                ) {
+                                    viewModel.desktopManager.dismissContextMenu()
+                                    showCustomIconSizeDialog = true
+                                }
+                            }
+                        }
+
+                        // Sort By Submenu
+                        ContextMenuAction(
+                            label = if (showSortSubmenu) "Sort By  ▾" else "Sort By  ▸",
+                            testTag = "context_menu_sort"
+                        ) {
+                            showSortSubmenu = !showSortSubmenu
+                            showViewSubmenu = false
+                        }
+                        if (showSortSubmenu) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(winColors.windowSurfaceAlt.copy(alpha = 0.7f))
+                                    .padding(start = 14.dp)
+                            ) {
+                                ContextMenuAction("Name") {
+                                    viewModel.desktopManager.sortIconsByName()
+                                    viewModel.desktopManager.dismissContextMenu()
+                                }
+                                ContextMenuAction("Category") {
+                                    viewModel.desktopManager.sortIconsByCategory()
+                                    viewModel.desktopManager.dismissContextMenu()
+                                }
+                            }
+                        }
+
+                        ContextMenuAction("Refresh (F5)") { viewModel.desktopManager.triggerRefresh() }
+                        HorizontalDivider(color = winColors.divider, modifier = Modifier.padding(vertical = 3.dp))
+                        ContextMenuAction("New Folder", testTag = "context_menu_new_folder") {
                             viewModel.desktopManager.dismissContextMenu()
+                            desktopNewFolderName = ""
+                            showDesktopNewFolderDialog = true
                         }
                         ContextMenuAction("Open COREX File Explorer") {
                             viewModel.desktopManager.dismissContextMenu()
@@ -864,10 +993,6 @@ private fun Win10ActiveDesktopShell(
                         ContextMenuAction("Open COREX Terminal") {
                             viewModel.desktopManager.dismissContextMenu()
                             viewModel.launchApp(Win10AppId.TERMINAL)
-                        }
-                        ContextMenuAction("Run Command... (Win+R)") {
-                            viewModel.desktopManager.dismissContextMenu()
-                            viewModel.openRunDialog()
                         }
                         HorizontalDivider(color = winColors.divider, modifier = Modifier.padding(vertical = 3.dp))
                         ContextMenuAction("Mouse & Pointer Settings") {
@@ -883,6 +1008,90 @@ private fun Win10ActiveDesktopShell(
                             viewModel.launchApp(Win10AppId.SETTINGS, launchArg = Win10SettingsCategory.PERSONALIZATION.name)
                         }
                     }
+                }
+
+                // Inline Custom Desktop Icon Size Dialog (50% – 200%)
+                if (showCustomIconSizeDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showCustomIconSizeDialog = false },
+                        title = { Text("Desktop Icon Size (${(iconScale * 100).toInt()}%)") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    "Adjust desktop icon scale between 50% and 200%. Icons, labels, and grid spacing update immediately.",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(
+                                        DesktopIconSizePreset.SMALL,
+                                        DesktopIconSizePreset.MEDIUM,
+                                        DesktopIconSizePreset.LARGE
+                                    ).forEach { preset ->
+                                        OutlinedButton(onClick = { viewModel.setDesktopIconSize(preset) }) {
+                                            Text(preset.label.substringBefore(' '), style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                                Slider(
+                                    value = iconScale.coerceIn(0.50f, 2.00f),
+                                    onValueChange = { viewModel.setDesktopIconSize(DesktopIconSizePreset.CUSTOM, customScale = it) },
+                                    valueRange = 0.50f..2.00f,
+                                    modifier = Modifier.testTag("desktop_custom_icon_size_slider")
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            Button(onClick = { showCustomIconSizeDialog = false }) { Text("Done") }
+                        }
+                    )
+                }
+
+                // Real New Folder Dialog from Desktop Right-Click Context Menu
+                if (showDesktopNewFolderDialog) {
+                    val activeSaf = viewModel.fileSystemManager.safTreeUri.collectAsState().value
+                    val activeSafLabel = viewModel.fileSystemManager.safTreeLabel.collectAsState().value
+                    AlertDialog(
+                        onDismissRequest = { showDesktopNewFolderDialog = false },
+                        title = { Text("Create New Folder") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    if (activeSaf != null) "Destination: Device Storage / ${activeSafLabel ?: "Authorized Folder"}"
+                                    else "Destination: Local Desktop (Authorize a Device Folder via SAF in File Explorer to create folders in Android storage)",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                OutlinedTextField(
+                                    value = desktopNewFolderName,
+                                    onValueChange = { desktopNewFolderName = it },
+                                    singleLine = true,
+                                    label = { Text("Folder name") }
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            Button(onClick = {
+                                val targetName = desktopNewFolderName.trim()
+                                if (targetName.isNotEmpty()) {
+                                    scope.launch {
+                                        val res = if (activeSaf != null) {
+                                            viewModel.fileSystemManager.createSafFolder(activeSaf, null, targetName)
+                                        } else {
+                                            viewModel.fileSystemManager.createVirtualFolder("Desktop", targetName)
+                                        }
+                                        res.onSuccess {
+                                            viewModel.showToast("Created folder '$targetName'")
+                                            showDesktopNewFolderDialog = false
+                                        }.onFailure {
+                                            viewModel.showToast(it.localizedMessage ?: "Failed to create folder")
+                                        }
+                                    }
+                                }
+                            }) { Text("Create") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showDesktopNewFolderDialog = false }) { Text("Cancel") }
+                        }
+                    )
                 }
 
                 // Task View Overlay
@@ -1081,21 +1290,26 @@ private fun Win10ActiveDesktopShell(
             )
         }
 
-        // Pure Real Desktop Arrow Cursor Overlay (no floating control ball / virtual trackpad UI)
+        // Pure Real Desktop Arrow Cursor Overlay (1%–100% size, 14 shapes, color, outline, shadow)
         Win10PointerOverlay(
             pointer = pointerState,
-            cursorScale = personalization.pointerSettings.cursorScale,
-            cursorAppearance = personalization.pointerSettings.cursorAppearance
+            pointerSettings = personalization.pointerSettings,
+            displayScale = personalization.displayScale
         )
     }
 }
 
 @Composable
-private fun ContextMenuAction(label: String, onClick: () -> Unit) {
+private fun ContextMenuAction(
+    label: String,
+    testTag: String? = null,
+    onClick: () -> Unit
+) {
     val winColors = LocalWin10Colors.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp)
     ) {

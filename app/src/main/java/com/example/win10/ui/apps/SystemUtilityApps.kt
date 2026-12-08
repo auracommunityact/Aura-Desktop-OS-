@@ -321,11 +321,54 @@ fun RecycleBinApp(viewModel: Win10DesktopViewModel) {
     }
 }
 
-// 12. DOWNLOADS MANAGER (tracks real COREX Browser GeckoView downloads + APK install handoff)
+// 12. DOWNLOADS MANAGER (tracks real COREX Browser downloads + real Android device Downloads folder)
 @Composable
 fun DownloadsManagerApp(viewModel: Win10DesktopViewModel) {
     val winColors = LocalWin10Colors.current
     val downloads by viewModel.downloads.collectAsState()
+    val fsRevision by viewModel.fileSystemManager.fsRevision.collectAsState()
+    var deviceDownloads by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<List<com.example.win10.model.FileEntry>>(emptyList())
+    }
+    var loadingDevice by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(true) }
+
+    androidx.compose.runtime.LaunchedEffect(fsRevision, downloads.size) {
+        loadingDevice = true
+        deviceDownloads = viewModel.fileSystemManager.listDeviceCategory(
+            com.example.win10.model.DeviceFileCategory.DOWNLOADS
+        )
+        loadingDevice = false
+    }
+
+    fun buildDownloadEntry(dl: com.example.win10.model.DownloadEntry): com.example.win10.model.FileEntry {
+        val isContentUri = dl.localPath.startsWith("content://")
+        return if (isContentUri) {
+            com.example.win10.model.FileEntry(
+                id = dl.id,
+                name = dl.fileName,
+                path = "Download/${dl.fileName}",
+                uriString = dl.localPath,
+                isDirectory = false,
+                sizeBytes = dl.bytesDownloaded,
+                lastModifiedMs = dl.createdAtMs,
+                mimeType = FileSystemManager.guessMimeType(dl.fileName),
+                sourceKind = com.example.win10.model.FileSourceKind.MEDIA_STORE,
+                relativeLocation = "Download"
+            )
+        } else {
+            val target = viewModel.fileSystemManager.folderFile(dl.localPath)
+            com.example.win10.model.FileEntry(
+                id = dl.id,
+                name = dl.fileName,
+                path = dl.localPath,
+                isDirectory = false,
+                sizeBytes = target.length().coerceAtLeast(dl.bytesDownloaded),
+                lastModifiedMs = target.lastModified().takeIf { it > 0L } ?: dl.createdAtMs,
+                mimeType = FileSystemManager.guessMimeType(dl.fileName),
+                sourceKind = com.example.win10.model.FileSourceKind.VIRTUAL_LOCAL
+            )
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(winColors.windowBg).padding(12.dp)) {
         Row(
@@ -333,81 +376,176 @@ fun DownloadsManagerApp(viewModel: Win10DesktopViewModel) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("COREX Downloads Manager (${downloads.size})", style = MaterialTheme.typography.titleLarge, color = winColors.textPrimary)
-            OutlinedButton(onClick = { viewModel.launchApp(Win10AppId.FILE_EXPLORER, launchArg = "Downloads") }) {
+            Text(
+                "COREX Downloads Manager (${downloads.size} active • ${deviceDownloads.size} on device)",
+                style = MaterialTheme.typography.titleLarge,
+                color = winColors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            OutlinedButton(onClick = { viewModel.launchApp(Win10AppId.FILE_EXPLORER, launchArg = "category:DOWNLOADS") }) {
                 Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Open Downloads Folder")
+                Text("Open Downloads")
             }
         }
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = winColors.divider)
 
-        if (downloads.isEmpty()) {
+        if (downloads.isEmpty() && deviceDownloads.isEmpty() && !loadingDevice) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("No downloads yet. Files and APKs downloaded in COREX Browser appear here with live progress.", style = MaterialTheme.typography.bodyMedium, color = winColors.textSecondary)
+                Text(
+                    "No downloads found on this device yet. Files and APKs downloaded in COREX Browser are saved directly to Android Downloads and appear here.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = winColors.textSecondary
+                )
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(downloads, key = { it.id }) { dl ->
-                    val isApk = dl.fileName.lowercase().endsWith(".apk")
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(winColors.windowSurface)
-                            .border(1.dp, winColors.divider)
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(dl.fileName, style = MaterialTheme.typography.bodyMedium, color = winColors.textPrimary, fontWeight = FontWeight.Medium)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                if (dl.status == DownloadStatus.COMPLETED) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            val target = viewModel.fileSystemManager.folderFile(dl.localPath)
-                                            val entry = com.example.win10.model.FileEntry(
-                                                id = dl.id,
-                                                name = dl.fileName,
-                                                path = dl.localPath,
-                                                isDirectory = false,
-                                                sizeBytes = target.length(),
-                                                lastModifiedMs = target.lastModified(),
-                                                mimeType = FileSystemManager.guessMimeType(dl.fileName),
-                                                sourceKind = com.example.win10.model.FileSourceKind.VIRTUAL_LOCAL
-                                            )
-                                            viewModel.fileSystemManager.openEntryWithAndroidApp(entry)
-                                                .onFailure { viewModel.showToast(it.localizedMessage ?: "Unable to open ${dl.fileName}") }
-                                        },
-                                        modifier = Modifier.height(30.dp)
-                                    ) {
-                                        Text(if (isApk) "Install APK" else "Open File", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                    Icon(Icons.Filled.DownloadDone, contentDescription = "Completed", tint = Color(0xFF4ADE80), modifier = Modifier.size(18.dp))
-                                }
-                                Icon(
-                                    Icons.Filled.Close,
-                                    contentDescription = "Remove",
-                                    tint = winColors.textSecondary,
-                                    modifier = Modifier.size(16.dp).clickable { viewModel.removeDownloadRecord(dl.id) }
-                                )
-                            }
-                        }
-                        Text(dl.sourceUrl, style = MaterialTheme.typography.labelSmall, color = winColors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (dl.status == DownloadStatus.IN_PROGRESS) {
-                            if (dl.totalBytes > 0L) {
-                                LinearProgressIndicator(
-                                    progress = { (dl.bytesDownloaded.toFloat() / dl.totalBytes.toFloat()).coerceIn(0f, 1f) },
-                                    modifier = Modifier.fillMaxWidth().height(6.dp)
-                                )
-                            } else {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(6.dp))
-                            }
-                        }
+                if (downloads.isNotEmpty()) {
+                    item(key = "header_session_downloads") {
                         Text(
-                            "${dl.status.name} • ${FileSystemManager.formatBytes(dl.bytesDownloaded)} • Saved to ${dl.localPath}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = winColors.accentLight
+                            "COREX Browser Downloads",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = winColors.accentLight,
+                            fontWeight = FontWeight.SemiBold
                         )
+                    }
+                    items(downloads, key = { "dl_${it.id}" }) { dl ->
+                        val isApk = dl.fileName.lowercase().endsWith(".apk")
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(winColors.windowSurface)
+                                .border(1.dp, winColors.divider)
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    dl.fileName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = winColors.textPrimary,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (dl.status == DownloadStatus.COMPLETED) {
+                                        val entry = remember(dl.id, dl.localPath, dl.bytesDownloaded) { buildDownloadEntry(dl) }
+                                        OutlinedButton(
+                                            onClick = {
+                                                viewModel.fileSystemManager.openEntryWithAndroidApp(entry)
+                                                    .onFailure { viewModel.showToast(it.localizedMessage ?: "Unable to open ${dl.fileName}") }
+                                            },
+                                            modifier = Modifier.height(30.dp)
+                                        ) {
+                                            Text(if (isApk) "Install APK" else "Open", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                viewModel.fileSystemManager.shareEntries(listOf(entry))
+                                                    .onFailure { viewModel.showToast(it.localizedMessage ?: "Unable to share ${dl.fileName}") }
+                                            },
+                                            modifier = Modifier.height(30.dp)
+                                        ) {
+                                            Text("Share", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        Icon(Icons.Filled.DownloadDone, contentDescription = "Completed", tint = Color(0xFF4ADE80), modifier = Modifier.size(18.dp))
+                                    }
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = "Remove",
+                                        tint = winColors.textSecondary,
+                                        modifier = Modifier.size(16.dp).clickable { viewModel.removeDownloadRecord(dl.id) }
+                                    )
+                                }
+                            }
+                            Text(dl.sourceUrl, style = MaterialTheme.typography.labelSmall, color = winColors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (dl.status == DownloadStatus.IN_PROGRESS) {
+                                if (dl.totalBytes > 0L) {
+                                    LinearProgressIndicator(
+                                        progress = { (dl.bytesDownloaded.toFloat() / dl.totalBytes.toFloat()).coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth().height(6.dp)
+                                    )
+                                } else {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(6.dp))
+                                }
+                            }
+                            Text(
+                                "${dl.status.name} • ${FileSystemManager.formatBytes(dl.bytesDownloaded)} • ${if (dl.localPath.startsWith("content://")) "Android Public Downloads" else dl.localPath}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = winColors.accentLight
+                            )
+                        }
+                    }
+                }
+
+                if (deviceDownloads.isNotEmpty()) {
+                    item(key = "header_device_downloads") {
+                        Text(
+                            "Real Device Downloads (${deviceDownloads.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = winColors.accentLight,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = if (downloads.isNotEmpty()) 8.dp else 0.dp)
+                        )
+                    }
+                    items(deviceDownloads, key = { "dev_${it.id}" }) { entry ->
+                        val isApk = entry.name.lowercase().endsWith(".apk")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(winColors.windowSurface)
+                                .border(1.dp, winColors.divider)
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    entry.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = winColors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "${FileSystemManager.formatBytes(entry.sizeBytes)} • ${entry.mimeType} • ${entry.relativeLocation.ifBlank { entry.sourceKind.name }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = winColors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.fileSystemManager.openEntryWithAndroidApp(entry)
+                                        .onFailure { viewModel.showToast(it.localizedMessage ?: "Unable to open ${entry.name}") }
+                                },
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Text(if (isApk) "Install APK" else "Open", style = MaterialTheme.typography.labelSmall)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.fileSystemManager.shareEntries(listOf(entry))
+                                        .onFailure { viewModel.showToast(it.localizedMessage ?: "Unable to share ${entry.name}") }
+                                },
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Text("Share", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
                     }
                 }
             }

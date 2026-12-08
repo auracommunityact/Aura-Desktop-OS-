@@ -26,42 +26,150 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import com.example.win10.model.CursorAppearance
 import com.example.win10.model.CursorShape
+import com.example.win10.model.PointerSettings
+import com.example.win10.model.PointerShapeOption
 import com.example.win10.model.PointerState
 import com.example.win10.theme.CorexPalette
 import kotlin.math.roundToInt
 
 /**
+ * Deterministic pointer sizing and hotspot mathematics for COREX Desktop.
+ *
+ * Sizing calibration:
+ * - 1%   -> ~1.5 physical screen pixels (genuinely point-sized)
+ * - 10%  -> very small pointer (~5 dp)
+ * - 25%  -> small pointer (~11 dp)
+ * - 50%  -> medium desktop pointer (~20 dp)
+ * - 75%  -> large pointer (~29 dp)
+ * - 100% -> very large pointer (~38 dp * displayScale, matching one capital letter in desktop UI)
+ *
+ * Hotspot coordinates remain 100% invariant at every size from 1% to 100%.
+ */
+object CorexPointerSizing {
+    const val CAPITAL_LETTER_REF_DP = 38f
+
+    fun computeCursorSizePx(
+        sizePercent: Int,
+        density: Float,
+        displayScale: Float = 1.0f,
+        shape: PointerShapeOption = PointerShapeOption.WINDOWS_ARROW
+    ): Float {
+        val pct = sizePercent.coerceIn(1, 100)
+        val safeDensity = density.coerceAtLeast(0.75f)
+        val safeDisplay = displayScale.coerceIn(0.75f, 1.5f)
+        val capHeightPx = CAPITAL_LETTER_REF_DP * safeDensity * safeDisplay
+
+        if (pct == 1) {
+            // 1% = genuinely point-sized (~1.5 physical screen pixels)
+            return 1.5f
+        }
+
+        // Smooth piecewise linear curve anchored to exact requested milestones
+        val normalized = when {
+            pct <= 10 -> 0.0f + ((pct - 1) / 9f) * 0.13f
+            pct <= 25 -> 0.13f + ((pct - 10) / 15f) * 0.15f
+            pct <= 50 -> 0.28f + ((pct - 25) / 25f) * 0.24f
+            pct <= 75 -> 0.52f + ((pct - 50) / 25f) * 0.24f
+            else -> 0.76f + ((pct - 75) / 25f) * 0.24f
+        }
+        val basePx = 1.5f + (capHeightPx - 1.5f) * normalized
+        val shapeFactor = if (shape == PointerShapeOption.LARGE_ARROW) 1.22f else 1.0f
+        return (basePx * shapeFactor).coerceAtLeast(1.5f)
+    }
+
+    /**
+     * Returns the (offsetX, offsetY) in pixels from the logical click hotspot to the top-left of the cursor draw box.
+     * Adding this offset to (pointer.xPx, pointer.yPx) guarantees the hotspot pixel sits EXACTLY on (xPx, yPx)
+     * at every pointer size from 1% to 100%.
+     */
+    fun computeHotspotOffsetPx(
+        shape: PointerShapeOption,
+        cursorSizePx: Float
+    ): Pair<Float, Float> {
+        if (cursorSizePx <= 3.0f) {
+            return (-cursorSizePx * 0.5f) to (-cursorSizePx * 0.5f)
+        }
+        return when (shape) {
+            PointerShapeOption.CLASSIC_ARROW,
+            PointerShapeOption.WINDOWS_ARROW,
+            PointerShapeOption.LARGE_ARROW,
+            PointerShapeOption.BLACK_ARROW,
+            PointerShapeOption.WHITE_ARROW,
+            PointerShapeOption.INVERTED_POINTER,
+            PointerShapeOption.BUSY -> 0f to 0f
+
+            PointerShapeOption.HAND -> (-cursorSizePx * 0.24f) to 0f
+
+            PointerShapeOption.PRECISION_CROSSHAIR,
+            PointerShapeOption.TEXT_IBEAM,
+            PointerShapeOption.MOVE,
+            PointerShapeOption.RESIZE_EW,
+            PointerShapeOption.RESIZE_NS,
+            PointerShapeOption.RESIZE_DIAGONAL -> (-cursorSizePx * 0.5f) to (-cursorSizePx * 0.5f)
+        }
+    }
+
+    fun resolveEffectiveShape(
+        dynamicShape: CursorShape,
+        preferredShape: PointerShapeOption
+    ): Pair<PointerShapeOption, Boolean> {
+        return when (dynamicShape) {
+            CursorShape.ARROW -> preferredShape to false
+            CursorShape.HAND -> PointerShapeOption.HAND to false
+            CursorShape.TEXT_IBEAM -> PointerShapeOption.TEXT_IBEAM to false
+            CursorShape.MOVE -> PointerShapeOption.MOVE to false
+            CursorShape.RESIZE_EW -> PointerShapeOption.RESIZE_EW to false
+            CursorShape.RESIZE_NS -> PointerShapeOption.RESIZE_NS to false
+            CursorShape.RESIZE_NWSE -> PointerShapeOption.RESIZE_DIAGONAL to false
+            CursorShape.RESIZE_NESW -> PointerShapeOption.RESIZE_DIAGONAL to true
+            CursorShape.CROSSHAIR -> PointerShapeOption.PRECISION_CROSSHAIR to false
+            CursorShape.LOADING -> PointerShapeOption.BUSY to false
+        }
+    }
+}
+
+/**
  * Pure Real Desktop Arrow Cursor Overlay for COREX Desktop.
  *
  * No floating control ball, no virtual trackpad widget, no joystick overlay.
- * Renders the crisp Windows 10 / COREX desktop arrow cursor (with Classic White,
- * Midnight Dark, and Electric Cyan appearance modes) plus a subtle hotspot click
- * ripple at live pointer coordinates.
+ * Renders the user-configured desktop cursor (1%–100% size, all 14 shapes, custom colors,
+ * outline, shadow, and automatic context-aware cursor states) with pixel-accurate click hotspot.
  */
 @Composable
 fun Win10PointerOverlay(
     pointer: PointerState,
-    cursorScale: Float,
-    cursorAppearance: CursorAppearance
+    pointerSettings: PointerSettings,
+    displayScale: Float = 1.0f
 ) {
     if (!pointer.enabled) return
 
     val density = LocalDensity.current
-    val loadingTransition = rememberInfiniteTransition(label = "cursor_loading")
-    val loadingAngle by loadingTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
-        label = "cursor_spinner"
+    val (effectiveShape, diagonalNesw) = CorexPointerSizing.resolveEffectiveShape(
+        dynamicShape = pointer.shape,
+        preferredShape = pointerSettings.pointerShape
     )
+
+    val cursorSizePx = CorexPointerSizing.computeCursorSizePx(
+        sizePercent = pointerSettings.pointerSizePercent,
+        density = density.density,
+        displayScale = displayScale,
+        shape = effectiveShape
+    )
+    // Add modest padding for shadow/outline so strokes never clip, while keeping exact hotspot alignment
+    val shadowPadPx = if (cursorSizePx <= 3f) 2f else (cursorSizePx * 0.18f).coerceIn(2f, 8f)
+    val canvasBoxPx = cursorSizePx + shadowPadPx * 2f
+    val (hotOffX, hotOffY) = CorexPointerSizing.computeHotspotOffsetPx(effectiveShape, cursorSizePx)
 
     val clickPulseProgress = remember { Animatable(1f) }
     LaunchedEffect(pointer.clickPulseId) {
@@ -71,32 +179,16 @@ fun Win10PointerOverlay(
         }
     }
 
-    val (primaryFill, primaryStroke) = when (cursorAppearance) {
-        CursorAppearance.CLASSIC_WHITE -> Color.White to Color(0xFF0A0D14)
-        CursorAppearance.MIDNIGHT_DARK -> CorexPalette.MidnightBlack to Color.White
-        CursorAppearance.ELECTRIC_CYAN -> CorexPalette.ElectricCyan to CorexPalette.MidnightBlack
-    }
-
-    val cursorDp = (25f * cursorScale.coerceIn(0.8f, 2.0f)).dp
-    val hotspotOffsetPx = with(density) {
-        when (pointer.shape) {
-            CursorShape.ARROW, CursorShape.HAND, CursorShape.LOADING -> IntOffset.Zero
-            else -> {
-                val half = (cursorDp.toPx() * 0.45f).roundToInt()
-                IntOffset(-half, -half)
-            }
-        }
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
             .zIndex(9500f)
     ) {
-        // Subtle hotspot click ripple indicator (non-intrusive visual confirmation)
+        // Subtle hotspot click ripple indicator
         val p = clickPulseProgress.value
         if (p < 0.99f) {
-            val rippleRadiusPx = with(density) { (18f * cursorScale).dp.toPx() }
+            val rippleDp = (22f + pointerSettings.pointerSizePercent * 0.22f).dp
+            val rippleRadiusPx = with(density) { (rippleDp / 2f).toPx() }
             Canvas(
                 modifier = Modifier
                     .offset {
@@ -105,126 +197,297 @@ fun Win10PointerOverlay(
                             (pointer.yPx - rippleRadiusPx).roundToInt()
                         )
                     }
-                    .size((36f * cursorScale).dp)
+                    .size(rippleDp)
             ) {
                 val ringColor = if (pointer.clickPulseIsRight) CorexPalette.ElectricCyan else CorexPalette.CoreBlue
                 drawCircle(
                     color = ringColor.copy(alpha = (1f - p) * 0.65f),
                     radius = (size.minDimension * 0.14f) + (size.minDimension * 0.34f * p),
-                    style = Stroke(width = 2.2f)
+                    style = Stroke(width = 2.0f)
                 )
             }
         }
 
-        // Crisp Desktop Vector Cursor
-        Canvas(
+        // Real Desktop Vector Cursor (shared renderer with Settings live preview)
+        CorexCursorGraphic(
+            shape = effectiveShape,
+            settings = pointerSettings,
+            cursorSizePx = cursorSizePx,
+            shadowPadPx = shadowPadPx,
+            diagonalNesw = diagonalNesw,
+            isPressed = pointer.isPressed,
+            isDragging = pointer.isDragging,
             modifier = Modifier
                 .offset {
                     IntOffset(
-                        pointer.xPx.roundToInt() + hotspotOffsetPx.x,
-                        pointer.yPx.roundToInt() + hotspotOffsetPx.y
+                        (pointer.xPx + hotOffX - shadowPadPx).roundToInt(),
+                        (pointer.yPx + hotOffY - shadowPadPx).roundToInt()
                     )
                 }
-                .size(cursorDp)
+                .size(with(density) { canvasBoxPx.toDp() })
                 .testTag("corex_desktop_cursor")
-        ) {
-            val w = size.width
-            val h = size.height
-            when (pointer.shape) {
-                CursorShape.TEXT_IBEAM -> {
-                    val cx = w * 0.5f
-                    drawLine(primaryStroke, Offset(cx, h * 0.1f), Offset(cx, h * 0.9f), strokeWidth = 4.5f)
-                    drawLine(primaryFill, Offset(cx, h * 0.12f), Offset(cx, h * 0.88f), strokeWidth = 2.2f)
-                    drawLine(primaryStroke, Offset(cx - w * 0.22f, h * 0.12f), Offset(cx + w * 0.22f, h * 0.12f), strokeWidth = 4f)
-                    drawLine(primaryFill, Offset(cx - w * 0.20f, h * 0.12f), Offset(cx + w * 0.20f, h * 0.12f), strokeWidth = 2f)
-                    drawLine(primaryStroke, Offset(cx - w * 0.22f, h * 0.88f), Offset(cx + w * 0.22f, h * 0.88f), strokeWidth = 4f)
-                    drawLine(primaryFill, Offset(cx - w * 0.20f, h * 0.88f), Offset(cx + w * 0.20f, h * 0.88f), strokeWidth = 2f)
-                }
-                CursorShape.RESIZE_EW -> {
-                    val cy = h * 0.5f
-                    drawDoubleArrow(Offset(w * 0.08f, cy), Offset(w * 0.92f, cy), primaryFill, primaryStroke)
-                }
-                CursorShape.RESIZE_NS -> {
-                    val cx = w * 0.5f
-                    drawDoubleArrow(Offset(cx, h * 0.08f), Offset(cx, h * 0.92f), primaryFill, primaryStroke)
-                }
-                CursorShape.RESIZE_NWSE -> {
-                    drawDoubleArrow(Offset(w * 0.14f, h * 0.14f), Offset(w * 0.86f, h * 0.86f), primaryFill, primaryStroke)
-                }
-                CursorShape.RESIZE_NESW -> {
-                    drawDoubleArrow(Offset(w * 0.86f, h * 0.14f), Offset(w * 0.14f, h * 0.86f), primaryFill, primaryStroke)
-                }
-                CursorShape.MOVE -> {
-                    val cx = w * 0.5f
-                    val cy = h * 0.5f
-                    drawDoubleArrow(Offset(w * 0.12f, cy), Offset(w * 0.88f, cy), primaryFill, primaryStroke)
-                    drawDoubleArrow(Offset(cx, h * 0.12f), Offset(cx, h * 0.88f), primaryFill, primaryStroke)
-                }
-                CursorShape.HAND -> {
-                    val hand = Path().apply {
-                        moveTo(w * 0.18f, 0f)
-                        lineTo(w * 0.18f, h * 0.55f)
-                        lineTo(w * 0.05f, h * 0.45f)
-                        lineTo(w * 0.02f, h * 0.56f)
-                        lineTo(w * 0.26f, h * 0.88f)
-                        lineTo(w * 0.68f, h * 0.88f)
-                        lineTo(w * 0.72f, h * 0.44f)
-                        lineTo(w * 0.34f, h * 0.36f)
-                        lineTo(w * 0.34f, 0f)
-                        close()
-                    }
-                    drawPath(hand, primaryFill)
-                    drawPath(hand, primaryStroke, style = Stroke(width = 2.1f))
-                }
-                CursorShape.ARROW, CursorShape.LOADING -> {
-                    val arrow = Path().apply {
-                        moveTo(0f, 0f)
-                        lineTo(0f, h * 0.82f)
-                        lineTo(w * 0.22f, h * 0.62f)
-                        lineTo(w * 0.40f, h * 0.92f)
-                        lineTo(w * 0.53f, h * 0.85f)
-                        lineTo(w * 0.35f, h * 0.56f)
-                        lineTo(w * 0.63f, h * 0.56f)
-                        close()
-                    }
-                    val fillColor = when {
-                        pointer.isDragging -> CorexPalette.ElectricCyan
-                        pointer.isPressed -> CorexPalette.CoreBlue
-                        else -> primaryFill
-                    }
-                    drawPath(path = arrow, color = fillColor)
-                    drawPath(path = arrow, color = primaryStroke, style = Stroke(width = 2.1f))
+        )
+    }
+}
 
-                    if (pointer.shape == CursorShape.LOADING) {
-                        val ringDiameter = w * 0.38f
+/**
+ * Shared vector renderer for all 14 COREX cursor shapes.
+ * Used identically by both the real desktop cursor overlay and the Mouse Settings live preview.
+ */
+@Composable
+fun CorexCursorGraphic(
+    shape: PointerShapeOption,
+    settings: PointerSettings,
+    cursorSizePx: Float,
+    shadowPadPx: Float = 4f,
+    diagonalNesw: Boolean = false,
+    isPressed: Boolean = false,
+    isDragging: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val loadingTransition = rememberInfiniteTransition(label = "corex_cursor_busy")
+    val loadingAngle by loadingTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(880, easing = LinearEasing), RepeatMode.Restart),
+        label = "corex_cursor_spinner"
+    )
+
+    val chosenColor = settings.pointerColorPreset.toColor(settings.customPointerColorArgb)
+    val baseFill = when {
+        isDragging -> CorexPalette.ElectricCyan
+        isPressed -> CorexPalette.CoreBlue
+        shape == PointerShapeOption.BLACK_ARROW -> Color(0xFF0A0D14)
+        shape == PointerShapeOption.WHITE_ARROW -> Color.White
+        shape == PointerShapeOption.INVERTED_POINTER -> Color.Black
+        else -> chosenColor
+    }
+    val autoStroke = when (shape) {
+        PointerShapeOption.INVERTED_POINTER -> Color.White
+        PointerShapeOption.BLACK_ARROW -> Color.White
+        PointerShapeOption.WHITE_ARROW -> Color(0xFF0A0D14)
+        else -> if (baseFill.luminance() > 0.42f) Color(0xFF0A0D14) else Color.White
+    }
+
+    Canvas(modifier = modifier) {
+        val s = cursorSizePx.coerceAtLeast(1.2f)
+
+        // 1% genuinely point-sized cursor: draw exact ~1.5px crisp dot right on hotspot
+        if (s <= 3.0f) {
+            val cx = shadowPadPx + s * 0.5f
+            val cy = shadowPadPx + s * 0.5f
+            if (settings.pointerShadowEnabled) {
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.40f),
+                    radius = (s * 0.55f).coerceAtLeast(0.8f),
+                    center = Offset(cx + 1f, cy + 1f)
+                )
+            }
+            if (settings.pointerOutlineEnabled) {
+                drawCircle(
+                    color = autoStroke,
+                    radius = (s * 0.65f).coerceAtLeast(0.95f),
+                    center = Offset(cx, cy)
+                )
+            }
+            drawCircle(
+                color = baseFill,
+                radius = (s * 0.48f).coerceAtLeast(0.75f),
+                center = Offset(cx, cy)
+            )
+            return@Canvas
+        }
+
+        val strokeWidth = (s * 0.085f).coerceIn(1.1f, 3.2f)
+        val shadowOffset = (s * 0.08f).coerceIn(1.2f, 3.8f)
+
+        fun renderShape(fill: Color, stroke: Color, drawStroke: Boolean, drawInnerInversion: Boolean) {
+            when (shape) {
+                PointerShapeOption.CLASSIC_ARROW,
+                PointerShapeOption.BLACK_ARROW,
+                PointerShapeOption.WHITE_ARROW -> {
+                    val path = Path().apply {
+                        moveTo(0f, 0f)
+                        lineTo(0f, s * 0.84f)
+                        lineTo(s * 0.22f, s * 0.64f)
+                        lineTo(s * 0.39f, s * 0.96f)
+                        lineTo(s * 0.51f, s * 0.90f)
+                        lineTo(s * 0.34f, s * 0.58f)
+                        lineTo(s * 0.62f, s * 0.58f)
+                        close()
+                    }
+                    drawPath(path, color = fill)
+                    if (drawStroke) {
+                        drawPath(path, color = stroke, style = Stroke(width = strokeWidth, join = StrokeJoin.Miter))
+                    }
+                }
+
+                PointerShapeOption.WINDOWS_ARROW,
+                PointerShapeOption.LARGE_ARROW,
+                PointerShapeOption.INVERTED_POINTER,
+                PointerShapeOption.BUSY -> {
+                    // Sleek Windows 10-inspired slightly narrower angled arrow
+                    val path = Path().apply {
+                        moveTo(0f, 0f)
+                        lineTo(0f, s * 0.88f)
+                        lineTo(s * 0.21f, s * 0.68f)
+                        lineTo(s * 0.36f, s * 0.98f)
+                        lineTo(s * 0.47f, s * 0.93f)
+                        lineTo(s * 0.32f, s * 0.63f)
+                        lineTo(s * 0.59f, s * 0.63f)
+                        close()
+                    }
+                    drawPath(path, color = fill)
+                    if (drawInnerInversion && shape == PointerShapeOption.INVERTED_POINTER) {
+                        // High-contrast inverted inner wedge so cursor stays visible on both black & white
+                        val inner = Path().apply {
+                            moveTo(s * 0.08f, s * 0.16f)
+                            lineTo(s * 0.08f, s * 0.66f)
+                            lineTo(s * 0.22f, s * 0.54f)
+                            lineTo(s * 0.44f, s * 0.54f)
+                            close()
+                        }
+                        drawPath(inner, color = Color.White)
+                        drawPath(path, color = Color.White, style = Stroke(width = strokeWidth * 1.15f))
+                        drawPath(path, color = Color.Black, style = Stroke(width = strokeWidth * 0.55f))
+                    } else if (drawStroke) {
+                        drawPath(path, color = stroke, style = Stroke(width = strokeWidth, join = StrokeJoin.Miter))
+                    }
+
+                    if (drawInnerInversion && shape == PointerShapeOption.BUSY) {
+                        val ringD = s * 0.42f
                         drawArc(
                             color = CorexPalette.ElectricCyan,
                             startAngle = loadingAngle,
                             sweepAngle = 250f,
                             useCenter = false,
-                            topLeft = Offset(w * 0.56f, h * 0.06f),
-                            size = Size(ringDiameter, ringDiameter),
-                            style = Stroke(width = 3.2f, cap = StrokeCap.Round)
+                            topLeft = Offset(s * 0.54f, s * 0.04f),
+                            size = Size(ringD, ringD),
+                            style = Stroke(width = (s * 0.11f).coerceIn(1.5f, 4.2f), cap = StrokeCap.Round)
                         )
+                    }
+                }
+
+                PointerShapeOption.PRECISION_CROSSHAIR -> {
+                    val c = s * 0.5f
+                    val gap = s * 0.14f
+                    val outerStroke = (s * 0.13f).coerceIn(1.8f, 4.5f)
+                    val innerStroke = (s * 0.065f).coerceIn(1.0f, 2.4f)
+                    if (drawStroke) {
+                        drawLine(stroke, Offset(c, s * 0.04f), Offset(c, c - gap), strokeWidth = outerStroke, cap = StrokeCap.Round)
+                        drawLine(stroke, Offset(c, c + gap), Offset(c, s * 0.96f), strokeWidth = outerStroke, cap = StrokeCap.Round)
+                        drawLine(stroke, Offset(s * 0.04f, c), Offset(c - gap, c), strokeWidth = outerStroke, cap = StrokeCap.Round)
+                        drawLine(stroke, Offset(c + gap, c), Offset(s * 0.96f, c), strokeWidth = outerStroke, cap = StrokeCap.Round)
+                    }
+                    drawLine(fill, Offset(c, s * 0.06f), Offset(c, c - gap), strokeWidth = innerStroke, cap = StrokeCap.Round)
+                    drawLine(fill, Offset(c, c + gap), Offset(c, s * 0.94f), strokeWidth = innerStroke, cap = StrokeCap.Round)
+                    drawLine(fill, Offset(s * 0.06f, c), Offset(c - gap, c), strokeWidth = innerStroke, cap = StrokeCap.Round)
+                    drawLine(fill, Offset(c + gap, c), Offset(s * 0.94f, c), strokeWidth = innerStroke, cap = StrokeCap.Round)
+                    drawCircle(color = fill, radius = (s * 0.055f).coerceAtLeast(1.1f), center = Offset(c, c))
+                }
+
+                PointerShapeOption.TEXT_IBEAM -> {
+                    val cx = s * 0.5f
+                    val outerW = (s * 0.15f).coerceIn(2.0f, 4.8f)
+                    val innerW = (s * 0.075f).coerceIn(1.1f, 2.5f)
+                    if (drawStroke) {
+                        drawLine(stroke, Offset(cx, s * 0.08f), Offset(cx, s * 0.92f), strokeWidth = outerW)
+                        drawLine(stroke, Offset(cx - s * 0.24f, s * 0.10f), Offset(cx + s * 0.24f, s * 0.10f), strokeWidth = outerW)
+                        drawLine(stroke, Offset(cx - s * 0.24f, s * 0.90f), Offset(cx + s * 0.24f, s * 0.90f), strokeWidth = outerW)
+                    }
+                    drawLine(fill, Offset(cx, s * 0.10f), Offset(cx, s * 0.90f), strokeWidth = innerW)
+                    drawLine(fill, Offset(cx - s * 0.22f, s * 0.10f), Offset(cx + s * 0.22f, s * 0.10f), strokeWidth = innerW)
+                    drawLine(fill, Offset(cx - s * 0.22f, s * 0.90f), Offset(cx + s * 0.22f, s * 0.90f), strokeWidth = innerW)
+                }
+
+                PointerShapeOption.HAND -> {
+                    val hand = Path().apply {
+                        moveTo(s * 0.22f, 0f)
+                        lineTo(s * 0.22f, s * 0.54f)
+                        lineTo(s * 0.08f, s * 0.44f)
+                        lineTo(s * 0.03f, s * 0.54f)
+                        lineTo(s * 0.26f, s * 0.90f)
+                        lineTo(s * 0.72f, s * 0.90f)
+                        lineTo(s * 0.78f, s * 0.46f)
+                        lineTo(s * 0.36f, s * 0.36f)
+                        lineTo(s * 0.36f, 0f)
+                        close()
+                    }
+                    drawPath(hand, color = fill)
+                    if (drawStroke) {
+                        drawPath(hand, color = stroke, style = Stroke(width = strokeWidth, join = StrokeJoin.Round))
+                    }
+                }
+
+                PointerShapeOption.MOVE -> {
+                    val c = s * 0.5f
+                    drawDoubleHeadArrow(Offset(s * 0.06f, c), Offset(s * 0.94f, c), s, fill, stroke, drawStroke)
+                    drawDoubleHeadArrow(Offset(c, s * 0.06f), Offset(c, s * 0.94f), s, fill, stroke, drawStroke)
+                }
+
+                PointerShapeOption.RESIZE_EW -> {
+                    val c = s * 0.5f
+                    drawDoubleHeadArrow(Offset(s * 0.06f, c), Offset(s * 0.94f, c), s, fill, stroke, drawStroke)
+                }
+
+                PointerShapeOption.RESIZE_NS -> {
+                    val c = s * 0.5f
+                    drawDoubleHeadArrow(Offset(c, s * 0.06f), Offset(c, s * 0.94f), s, fill, stroke, drawStroke)
+                }
+
+                PointerShapeOption.RESIZE_DIAGONAL -> {
+                    if (diagonalNesw) {
+                        drawDoubleHeadArrow(Offset(s * 0.88f, s * 0.12f), Offset(s * 0.12f, s * 0.88f), s, fill, stroke, drawStroke)
+                    } else {
+                        drawDoubleHeadArrow(Offset(s * 0.12f, s * 0.12f), Offset(s * 0.88f, s * 0.88f), s, fill, stroke, drawStroke)
                     }
                 }
             }
         }
+
+        // Drop Shadow pass (offset slightly right-down)
+        if (settings.pointerShadowEnabled) {
+            translate(left = shadowPadPx + shadowOffset, top = shadowPadPx + shadowOffset) {
+                renderShape(
+                    fill = Color.Black.copy(alpha = 0.34f),
+                    stroke = Color.Black.copy(alpha = 0.22f),
+                    drawStroke = settings.pointerOutlineEnabled,
+                    drawInnerInversion = false
+                )
+            }
+        }
+
+        // Foreground Crisp Cursor pass
+        translate(left = shadowPadPx, top = shadowPadPx) {
+            renderShape(
+                fill = baseFill,
+                stroke = autoStroke,
+                drawStroke = settings.pointerOutlineEnabled,
+                drawInnerInversion = true
+            )
+        }
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawDoubleArrow(
+private fun DrawScope.drawDoubleHeadArrow(
     start: Offset,
     end: Offset,
+    sizePx: Float,
     fill: Color,
-    stroke: Color
+    stroke: Color,
+    drawOutline: Boolean
 ) {
-    drawLine(stroke, start, end, strokeWidth = 5.5f, cap = StrokeCap.Round)
-    drawLine(fill, start, end, strokeWidth = 2.5f, cap = StrokeCap.Round)
-    drawCircle(stroke, radius = 4.5f, center = start)
-    drawCircle(fill, radius = 2.4f, center = start)
-    drawCircle(stroke, radius = 4.5f, center = end)
-    drawCircle(fill, radius = 2.4f, center = end)
+    val outerW = (sizePx * 0.16f).coerceIn(2.2f, 5.4f)
+    val innerW = (sizePx * 0.078f).coerceIn(1.1f, 2.8f)
+    val headR = (sizePx * 0.12f).coerceIn(1.8f, 4.8f)
+    if (drawOutline) {
+        drawLine(stroke, start, end, strokeWidth = outerW, cap = StrokeCap.Round)
+        drawCircle(stroke, radius = headR * 1.25f, center = start)
+        drawCircle(stroke, radius = headR * 1.25f, center = end)
+    }
+    drawLine(fill, start, end, strokeWidth = innerW, cap = StrokeCap.Round)
+    drawCircle(fill, radius = headR * 0.72f, center = start)
+    drawCircle(fill, radius = headR * 0.72f, center = end)
 }
 
 internal fun obtainMouseEvent(

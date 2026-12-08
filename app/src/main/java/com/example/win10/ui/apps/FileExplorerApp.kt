@@ -28,7 +28,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -50,15 +52,15 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.VideoFile
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -92,6 +94,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.win10.manager.FileSystemManager
 import com.example.win10.model.ClipboardOp
+import com.example.win10.model.DeviceFileCategory
 import com.example.win10.model.ExplorerViewMode
 import com.example.win10.model.FileEntry
 import com.example.win10.model.FileSortField
@@ -105,21 +108,20 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class ExplorerSection(val label: String, val virtualPath: String?) {
-    THIS_PC("This PC", null),
-    ANDROID_SAF("Device Storage (SAF)", null),
-    DESKTOP("Desktop", "Desktop"),
-    DOWNLOADS("Downloads", "Downloads"),
-    DOCUMENTS("Documents", "Documents"),
-    PICTURES("Pictures", "Pictures"),
-    MUSIC("Music", "Music"),
-    VIDEOS("Videos", "Videos"),
-    RECENT("Recent Files", null)
+private enum class ExplorerSection(val label: String, val deviceCategory: DeviceFileCategory? = null) {
+    THIS_PC("This PC"),
+    ANDROID_SAF("Device Storage (SAF)"),
+    PICTURES("Pictures", DeviceFileCategory.PICTURES),
+    VIDEOS("Videos", DeviceFileCategory.VIDEOS),
+    MUSIC("Music", DeviceFileCategory.MUSIC),
+    DOCUMENTS("Documents", DeviceFileCategory.DOCUMENTS),
+    DOWNLOADS("Downloads", DeviceFileCategory.DOWNLOADS),
+    APKS_ARCHIVES("APKs & Archives", DeviceFileCategory.APKS_AND_ARCHIVES),
+    RECENT("Recent Device Files")
 }
 
 private data class ExplorerLocation(
     val section: ExplorerSection,
-    val virtualPath: String = "",
     val safTreeUri: String? = null,
     val safDocStack: List<Pair<String, String>> = emptyList()
 )
@@ -138,16 +140,17 @@ fun FileExplorerApp(
     val safUri by fs.safTreeUri.collectAsState()
     val safLabel by fs.safTreeLabel.collectAsState()
     val safMounts by fs.safMounts.collectAsState()
+    val revokedNotice by fs.safPermissionRevokedNotice.collectAsState()
     val clipboard by fs.clipboard.collectAsState()
-    val recentFiles by fs.recentFiles.collectAsState()
     val fsRevision by fs.fsRevision.collectAsState()
 
     val startLocation = remember(initialPath) {
         when (initialPath) {
-            "Downloads" -> ExplorerLocation(ExplorerSection.DOWNLOADS, "Downloads")
-            "Documents" -> ExplorerLocation(ExplorerSection.DOCUMENTS, "Documents")
-            "Pictures" -> ExplorerLocation(ExplorerSection.PICTURES, "Pictures")
-            "Desktop" -> ExplorerLocation(ExplorerSection.DESKTOP, "Desktop")
+            "Downloads" -> ExplorerLocation(ExplorerSection.DOWNLOADS)
+            "Documents" -> ExplorerLocation(ExplorerSection.DOCUMENTS)
+            "Pictures" -> ExplorerLocation(ExplorerSection.PICTURES)
+            "Music" -> ExplorerLocation(ExplorerSection.MUSIC)
+            "Videos" -> ExplorerLocation(ExplorerSection.VIDEOS)
             else -> ExplorerLocation(ExplorerSection.THIS_PC)
         }
     }
@@ -204,9 +207,6 @@ fun FileExplorerApp(
             currentLoc.section == ExplorerSection.ANDROID_SAF && currentLoc.safDocStack.isNotEmpty() -> {
                 navigateTo(currentLoc.copy(safDocStack = currentLoc.safDocStack.dropLast(1)))
             }
-            currentLoc.virtualPath.contains('/') -> {
-                navigateTo(currentLoc.copy(virtualPath = currentLoc.virtualPath.substringBeforeLast('/')))
-            }
             else -> navigateTo(ExplorerLocation(ExplorerSection.THIS_PC))
         }
     }
@@ -217,7 +217,7 @@ fun FileExplorerApp(
             fs.selectActiveSafMount(existingMount.uriString)
             navigateTo(ExplorerLocation(ExplorerSection.ANDROID_SAF, safTreeUri = existingMount.uriString))
         } else {
-            viewModel.showToast("Select your Android '$dirName' folder to authorize access")
+            viewModel.showToast("Select your Android '$dirName' folder to authorize real file access")
             onRequestSafFolderPicker(fs.buildSafInitialUriHint(dirName))
         }
     }
@@ -225,54 +225,45 @@ fun FileExplorerApp(
     suspend fun reload() {
         selectedIds = emptySet()
         statusMessage = null
+        fs.verifyPersistedSafPermissions()
         val activeTree = currentLoc.safTreeUri ?: safUri
 
         val rawList: List<FileEntry> = if (searchQuery.isNotBlank()) {
-            val virtualMatches = fs.searchVirtualFiles(searchQuery)
-            val safMatches = if (activeTree != null) fs.searchSafDirectory(activeTree, searchQuery) else emptyList()
-            safMatches + virtualMatches
+            fs.searchAllDeviceFiles(searchQuery)
         } else {
             when (currentLoc.section) {
                 ExplorerSection.THIS_PC -> emptyList()
-                ExplorerSection.RECENT -> recentFiles
+                ExplorerSection.RECENT -> fs.listRecentDeviceFiles()
                 ExplorerSection.ANDROID_SAF -> {
                     if (activeTree == null) {
-                        statusMessage = "No Android device folder connected yet. Click 'Authorize Device Folder (SAF)' to access real Android files."
+                        statusMessage = "No Android device folder authorized yet. Click 'Authorize Folder (SAF)' to browse and modify real device storage."
                         emptyList()
                     } else {
                         val parentDoc = currentLoc.safDocStack.lastOrNull()?.first
                         fs.listSafDirectory(activeTree, parentDoc)
                             .onFailure {
-                                statusMessage = it.localizedMessage ?: "Permission denied or storage unavailable for this folder."
+                                statusMessage = it.localizedMessage ?: "Permission revoked or storage unavailable for this folder."
                             }
                             .getOrDefault(emptyList())
                     }
                 }
-                else -> fs.listVirtualDirectory(currentLoc.virtualPath)
+                else -> {
+                    val category = currentLoc.section.deviceCategory
+                    if (category != null) fs.listDeviceCategory(category) else emptyList()
+                }
             }
         }
         entries = FileSystemManager.sortEntries(rawList, sortField, sortAscending)
     }
 
-    LaunchedEffect(currentLoc, safUri, safMounts, fsRevision, searchQuery, sortField, sortAscending, recentFiles) {
+    LaunchedEffect(currentLoc, safUri, safMounts, fsRevision, searchQuery, sortField, sortAscending) {
         reload()
     }
 
     fun openEntry(entry: FileEntry) {
         if (entry.isDirectory) {
-            if (entry.sourceKind == FileSourceKind.VIRTUAL_LOCAL) {
-                val sec = when {
-                    entry.path.startsWith("Desktop") -> ExplorerSection.DESKTOP
-                    entry.path.startsWith("Downloads") -> ExplorerSection.DOWNLOADS
-                    entry.path.startsWith("Documents") -> ExplorerSection.DOCUMENTS
-                    entry.path.startsWith("Pictures") -> ExplorerSection.PICTURES
-                    entry.path.startsWith("Music") -> ExplorerSection.MUSIC
-                    entry.path.startsWith("Videos") -> ExplorerSection.VIDEOS
-                    else -> ExplorerSection.DOCUMENTS
-                }
-                navigateTo(ExplorerLocation(sec, virtualPath = entry.path))
-            } else {
-                val tree = currentLoc.safTreeUri ?: safUri
+            val tree = currentLoc.safTreeUri ?: safUri
+            if (entry.sourceKind == FileSourceKind.ANDROID_SAF && tree != null) {
                 navigateTo(
                     ExplorerLocation(
                         section = ExplorerSection.ANDROID_SAF,
@@ -283,7 +274,10 @@ fun FileExplorerApp(
             }
         } else {
             val ext = entry.name.substringAfterLast('.', "").lowercase()
-            val arg = if (entry.sourceKind == FileSourceKind.VIRTUAL_LOCAL) "virtual:${entry.path}" else "saf:${entry.uriString}"
+            val arg = when (entry.sourceKind) {
+                FileSourceKind.VIRTUAL_LOCAL -> "virtual:${entry.path}"
+                FileSourceKind.ANDROID_SAF, FileSourceKind.MEDIA_STORE -> "saf:${entry.uriString}"
+            }
             when {
                 entry.mimeType.startsWith("image/") -> viewModel.launchApp(Win10AppId.PHOTOS, launchArg = arg)
                 entry.mimeType.startsWith("audio/") || entry.mimeType.startsWith("video/") ->
@@ -293,7 +287,6 @@ fun FileExplorerApp(
                 ext in setOf("txt", "log", "csv") || entry.mimeType.startsWith("text/") ->
                     viewModel.launchApp(Win10AppId.NOTEPAD, launchArg = arg)
                 else -> {
-                    // APK, ZIP, PDF, DOCX, and all other Android files open via compatible Android apps
                     fs.openEntryWithAndroidApp(entry)
                         .onFailure { viewModel.showToast(it.localizedMessage ?: "No Android app available to open ${entry.name}") }
                 }
@@ -303,9 +296,7 @@ fun FileExplorerApp(
 
     val selectedEntries = remember(entries, selectedIds) { entries.filter { it.id in selectedIds } }
     val activeSafTree = currentLoc.safTreeUri ?: safUri
-    val canCreateInCurrent = currentLoc.section != ExplorerSection.THIS_PC &&
-        currentLoc.section != ExplorerSection.RECENT &&
-        (currentLoc.section != ExplorerSection.ANDROID_SAF || activeSafTree != null)
+    val canWriteInCurrent = currentLoc.section == ExplorerSection.ANDROID_SAF && activeSafTree != null
 
     Column(modifier = Modifier.fillMaxSize().background(winColors.windowBg)) {
         // Ribbon / Command Toolbar
@@ -321,34 +312,27 @@ fun FileExplorerApp(
             ExplorerActionChip(Icons.Filled.FolderOpen, "Authorize Folder (SAF)") {
                 onRequestSafFolderPicker(fs.buildSafInitialUriHint(null))
             }
-            ExplorerActionChip(Icons.Filled.CreateNewFolder, "New Folder", enabled = canCreateInCurrent) {
+            ExplorerActionChip(Icons.Filled.CreateNewFolder, "New Folder", enabled = canWriteInCurrent) {
                 newFolderName = ""
                 showNewFolderDialog = true
             }
-            ExplorerActionChip(Icons.Filled.NoteAdd, "New File", enabled = canCreateInCurrent) {
+            ExplorerActionChip(Icons.AutoMirrored.Filled.NoteAdd, "New File", enabled = canWriteInCurrent) {
                 newFileName = "New_Document.txt"
                 showNewFileDialog = true
             }
-            ExplorerActionChip(Icons.Filled.UploadFile, "Import File") {
-                val targetFolder = currentLoc.virtualPath.ifBlank { "Documents" }
-                onRequestImportFile(targetFolder)
-            }
             ExplorerActionChip(Icons.Filled.ContentCopy, "Copy", enabled = selectedEntries.isNotEmpty()) {
                 fs.setClipboard(selectedEntries, ClipboardOp.COPY)
-                viewModel.showToast("Copied ${selectedEntries.size} item(s)")
+                viewModel.showToast("Copied ${selectedEntries.size} real item(s)")
             }
-            ExplorerActionChip(Icons.Filled.ContentCut, "Cut", enabled = selectedEntries.isNotEmpty()) {
+            ExplorerActionChip(Icons.Filled.ContentCut, "Cut / Move", enabled = selectedEntries.isNotEmpty()) {
                 fs.setClipboard(selectedEntries, ClipboardOp.CUT)
-                viewModel.showToast("Cut ${selectedEntries.size} item(s)")
+                viewModel.showToast("Cut ${selectedEntries.size} item(s) — navigate to destination folder & Paste")
             }
-            ExplorerActionChip(Icons.Filled.ContentPaste, "Paste", enabled = clipboard.entries.isNotEmpty() && canCreateInCurrent) {
+            ExplorerActionChip(Icons.Filled.ContentPaste, "Paste", enabled = clipboard.entries.isNotEmpty() && canWriteInCurrent) {
                 scope.launch {
-                    val res = if (currentLoc.section == ExplorerSection.ANDROID_SAF && activeSafTree != null) {
-                        fs.pasteIntoSafDir(activeSafTree, currentLoc.safDocStack.lastOrNull()?.first)
-                    } else {
-                        fs.pasteIntoVirtualDir(currentLoc.virtualPath.ifBlank { "Documents" })
-                    }
-                    res.onSuccess { count -> viewModel.showToast("Pasted $count item(s)") }
+                    val tree = activeSafTree ?: return@launch
+                    fs.pasteIntoSafDir(tree, currentLoc.safDocStack.lastOrNull()?.first)
+                        .onSuccess { count -> viewModel.showToast("Pasted $count item(s) into real device storage") }
                         .onFailure { viewModel.showToast(it.localizedMessage ?: "Paste failed") }
                 }
             }
@@ -360,6 +344,10 @@ fun FileExplorerApp(
             ExplorerActionChip(Icons.Filled.Delete, "Delete", enabled = selectedEntries.isNotEmpty()) {
                 deleteConfirmTargets = selectedEntries
             }
+            ExplorerActionChip(Icons.Filled.Share, "Share", enabled = selectedEntries.any { !it.isDirectory }) {
+                fs.shareEntries(selectedEntries)
+                    .onFailure { viewModel.showToast(it.localizedMessage ?: "Unable to share selected file(s)") }
+            }
             ExplorerActionChip(Icons.AutoMirrored.Filled.OpenInNew, "Open With", enabled = selectedEntries.size == 1 && !selectedEntries.first().isDirectory) {
                 fs.openEntryWithAndroidApp(selectedEntries.first())
                     .onFailure { viewModel.showToast(it.localizedMessage ?: "Could not open file") }
@@ -370,7 +358,7 @@ fun FileExplorerApp(
 
             // Sort Menu (Name, Date, Size, Type + Asc/Desc)
             Box {
-                ExplorerActionChip(Icons.Filled.Sort, "Sort: ${sortField.label} ${if (sortAscending) "↑" else "↓"}") {
+                ExplorerActionChip(Icons.AutoMirrored.Filled.Sort, "Sort: ${sortField.label} ${if (sortAscending) "↑" else "↓"}") {
                     showSortMenu = true
                 }
                 DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
@@ -476,13 +464,13 @@ fun FileExplorerApp(
 
             val activeMountLabel = safMounts.firstOrNull { it.uriString == activeSafTree }?.label ?: safLabel ?: "Not Connected"
             val breadcrumbText = when {
-                searchQuery.isNotBlank() -> "Search Results: \"$searchQuery\""
-                currentLoc.section == ExplorerSection.THIS_PC -> "This PC"
-                currentLoc.section == ExplorerSection.RECENT -> "Quick Access > Recent Files"
+                searchQuery.isNotBlank() -> "Device Search: \"$searchQuery\""
+                currentLoc.section == ExplorerSection.THIS_PC -> "This PC (Real Android Device)"
+                currentLoc.section == ExplorerSection.RECENT -> "Device > Recent Files"
                 currentLoc.section == ExplorerSection.ANDROID_SAF ->
                     "This PC > $activeMountLabel" +
                         if (currentLoc.safDocStack.isNotEmpty()) " > " + currentLoc.safDocStack.joinToString(" > ") { it.second } else ""
-                else -> "Local Workspace > ${currentLoc.virtualPath.replace("/", " > ").ifBlank { currentLoc.section.label }}"
+                else -> "Device Library > ${currentLoc.section.label}"
             }
             Box(
                 modifier = Modifier
@@ -503,7 +491,7 @@ fun FileExplorerApp(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search files", style = MaterialTheme.typography.bodySmall) },
+                placeholder = { Text("Search device files", style = MaterialTheme.typography.bodySmall) },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodySmall,
@@ -514,13 +502,35 @@ fun FileExplorerApp(
             )
         }
 
+        // Permission Revoked / Access Warning Banner
+        if (!revokedNotice.isNullOrBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF451A03))
+                    .border(1.dp, Color(0xFFF59E0B))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Filled.Warning, contentDescription = "Storage permission warning", tint = Color(0xFFFBBF24), modifier = Modifier.size(18.dp))
+                Text(revokedNotice!!, style = MaterialTheme.typography.labelSmall, color = Color(0xFFFEF3C7), modifier = Modifier.weight(1f))
+                OutlinedButton(onClick = { onRequestSafFolderPicker(fs.buildSafInitialUriHint(null)) }) {
+                    Text("Authorize SAF", style = MaterialTheme.typography.labelSmall)
+                }
+                TextButton(onClick = { fs.dismissRevokedNotice() }) {
+                    Text("Dismiss", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                }
+            }
+        }
+
         HorizontalDivider(color = winColors.divider)
 
         // Split Pane: Left Navigation Sidebar + Main Content Area
         Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 modifier = Modifier
-                    .width(184.dp)
+                    .width(192.dp)
                     .fillMaxHeight()
                     .background(winColors.windowSurface)
                     .border(width = 1.dp, color = winColors.divider)
@@ -546,17 +556,35 @@ fun FileExplorerApp(
                         navigateTo(ExplorerLocation(ExplorerSection.ANDROID_SAF, safTreeUri = mount.uriString))
                     }
                 }
-                if (safMounts.isEmpty()) {
-                    item {
-                        SidebarNavRow(
-                            label = "Authorize Storage...",
-                            icon = Icons.Filled.FolderOpen,
-                            selected = false
-                        ) { onRequestSafFolderPicker(fs.buildSafInitialUriHint(null)) }
+                item {
+                    SidebarNavRow(
+                        label = if (safMounts.isEmpty()) "Authorize Storage..." else "Add Folder / SD Card...",
+                        icon = Icons.Filled.FolderOpen,
+                        selected = false
+                    ) { onRequestSafFolderPicker(fs.buildSafInitialUriHint(null)) }
+                }
+
+                item { SidebarHeader("Real Device Libraries") }
+                val deviceLibraries = listOf(
+                    ExplorerSection.PICTURES to Icons.Filled.Image,
+                    ExplorerSection.VIDEOS to Icons.Filled.VideoFile,
+                    ExplorerSection.MUSIC to Icons.Filled.MusicNote,
+                    ExplorerSection.DOCUMENTS to Icons.Filled.Description,
+                    ExplorerSection.DOWNLOADS to Icons.Filled.Download,
+                    ExplorerSection.APKS_ARCHIVES to Icons.Filled.Android,
+                    ExplorerSection.RECENT to Icons.Filled.History
+                )
+                items(deviceLibraries) { (sec, icon) ->
+                    SidebarNavRow(
+                        label = sec.label,
+                        icon = icon,
+                        selected = currentLoc.section == sec && searchQuery.isBlank()
+                    ) {
+                        navigateTo(ExplorerLocation(sec))
                     }
                 }
 
-                item { SidebarHeader("Android Directories") }
+                item { SidebarHeader("Android Folders (SAF)") }
                 items(FileSystemManager.ANDROID_COMMON_DIRECTORIES) { dirName ->
                     val dirIcon = when (dirName) {
                         "Download" -> Icons.Filled.Download
@@ -571,26 +599,6 @@ fun FileExplorerApp(
                         icon = dirIcon,
                         selected = false
                     ) { openAndroidDirectoryShortcut(dirName) }
-                }
-
-                item { SidebarHeader("App Workspace") }
-                val workspaceNav = listOf(
-                    ExplorerSection.DESKTOP to Icons.Filled.Computer,
-                    ExplorerSection.DOWNLOADS to Icons.Filled.Download,
-                    ExplorerSection.DOCUMENTS to Icons.Filled.Description,
-                    ExplorerSection.PICTURES to Icons.Filled.Image,
-                    ExplorerSection.MUSIC to Icons.Filled.MusicNote,
-                    ExplorerSection.VIDEOS to Icons.Filled.VideoFile,
-                    ExplorerSection.RECENT to Icons.Filled.History
-                )
-                items(workspaceNav) { (sec, icon) ->
-                    SidebarNavRow(
-                        label = sec.label,
-                        icon = icon,
-                        selected = currentLoc.section == sec && searchQuery.isBlank()
-                    ) {
-                        navigateTo(ExplorerLocation(sec, virtualPath = sec.virtualPath.orEmpty()))
-                    }
                 }
             }
 
@@ -628,8 +636,30 @@ fun FileExplorerApp(
                     }
 
                     if (entries.isEmpty() && statusMessage.isNullOrBlank()) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("This folder is empty.", style = MaterialTheme.typography.bodyMedium, color = winColors.textSecondary)
+                        val hintDir = currentLoc.section.deviceCategory?.androidFolderHint
+                        Column(
+                            modifier = Modifier.fillMaxSize().padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                "No files found in ${currentLoc.section.label}.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = winColors.textPrimary
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                "Android Scoped Storage restricts automatic reading of folders owned by other apps until authorized via SAF.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = winColors.textSecondary
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(onClick = { onRequestSafFolderPicker(fs.buildSafInitialUriHint(hintDir)) }) {
+                                Text(
+                                    if (hintDir != null) "Authorize Android '$hintDir' Folder (SAF)"
+                                    else "Authorize Android Folder (SAF)"
+                                )
+                            }
                         }
                     } else if (viewMode == ExplorerViewMode.LARGE_ICONS || viewMode == ExplorerViewMode.SMALL_ICONS) {
                         val isLarge = viewMode == ExplorerViewMode.LARGE_ICONS
@@ -702,6 +732,11 @@ fun FileExplorerApp(
                                             contextMenuEntry = null
                                             fs.openEntryWithAndroidApp(entry)
                                                 .onFailure { viewModel.showToast(it.localizedMessage ?: "No compatible app found") }
+                                        },
+                                        onShare = {
+                                            contextMenuEntry = null
+                                            fs.shareEntries(listOf(entry))
+                                                .onFailure { viewModel.showToast(it.localizedMessage ?: "Share failed") }
                                         },
                                         onCopy = {
                                             contextMenuEntry = null
@@ -830,6 +865,11 @@ fun FileExplorerApp(
                                             fs.openEntryWithAndroidApp(entry)
                                                 .onFailure { viewModel.showToast(it.localizedMessage ?: "No compatible app found") }
                                         },
+                                        onShare = {
+                                            contextMenuEntry = null
+                                            fs.shareEntries(listOf(entry))
+                                                .onFailure { viewModel.showToast(it.localizedMessage ?: "Share failed") }
+                                        },
                                         onCopy = {
                                             contextMenuEntry = null
                                             fs.setClipboard(listOf(entry), ClipboardOp.COPY)
@@ -880,7 +920,7 @@ fun FileExplorerApp(
                 when (currentLoc.section) {
                     ExplorerSection.ANDROID_SAF -> "Real Android Storage (SAF)"
                     ExplorerSection.THIS_PC -> "Real Android Storage Telemetry"
-                    else -> "Local App Workspace"
+                    else -> "Real Device MediaStore + SAF"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = winColors.accentLight
@@ -891,7 +931,7 @@ fun FileExplorerApp(
     if (showNewFolderDialog) {
         AlertDialog(
             onDismissRequest = { showNewFolderDialog = false },
-            title = { Text("Create New Folder") },
+            title = { Text("Create New Folder (Device Storage)") },
             text = {
                 OutlinedTextField(
                     value = newFolderName,
@@ -905,13 +945,12 @@ fun FileExplorerApp(
                     val name = newFolderName
                     showNewFolderDialog = false
                     scope.launch {
-                        val res = if (currentLoc.section == ExplorerSection.ANDROID_SAF && activeSafTree != null) {
-                            fs.createSafFolder(activeSafTree, currentLoc.safDocStack.lastOrNull()?.first, name)
-                        } else {
-                            fs.createVirtualFolder(currentLoc.virtualPath.ifBlank { "Documents" }, name).map { Unit }
+                        val tree = activeSafTree
+                        if (tree != null) {
+                            fs.createSafFolder(tree, currentLoc.safDocStack.lastOrNull()?.first, name)
+                                .onSuccess { viewModel.showToast("Created folder '$name' on device storage") }
+                                .onFailure { viewModel.showToast(it.localizedMessage ?: "Could not create folder") }
                         }
-                        res.onSuccess { viewModel.showToast("Created folder '$name'") }
-                            .onFailure { viewModel.showToast(it.localizedMessage ?: "Could not create folder") }
                     }
                 }) { Text("Create") }
             },
@@ -922,7 +961,7 @@ fun FileExplorerApp(
     if (showNewFileDialog) {
         AlertDialog(
             onDismissRequest = { showNewFileDialog = false },
-            title = { Text("Create New File") },
+            title = { Text("Create New File (Device Storage)") },
             text = {
                 OutlinedTextField(
                     value = newFileName,
@@ -936,18 +975,12 @@ fun FileExplorerApp(
                     val name = newFileName
                     showNewFileDialog = false
                     scope.launch {
-                        val res = if (currentLoc.section == ExplorerSection.ANDROID_SAF && activeSafTree != null) {
-                            fs.createSafFile(activeSafTree, currentLoc.safDocStack.lastOrNull()?.first, name)
-                        } else {
-                            val clean = runCatching { FileSystemManager.sanitizeFileName(name) }.getOrNull()
-                            if (clean == null) Result.failure(IllegalArgumentException("Invalid file name"))
-                            else {
-                                val folder = currentLoc.virtualPath.ifBlank { "Documents" }
-                                fs.writeVirtualTextFile("$folder/$clean", "").map { Unit }
-                            }
+                        val tree = activeSafTree
+                        if (tree != null) {
+                            fs.createSafFile(tree, currentLoc.safDocStack.lastOrNull()?.first, name)
+                                .onSuccess { viewModel.showToast("Created file '$name' on device storage") }
+                                .onFailure { viewModel.showToast(it.localizedMessage ?: "Could not create file") }
                         }
-                        res.onSuccess { viewModel.showToast("Created file '$name'") }
-                            .onFailure { viewModel.showToast(it.localizedMessage ?: "Could not create file") }
                     }
                 }) { Text("Create") }
             },
@@ -983,16 +1016,16 @@ fun FileExplorerApp(
     }
 
     if (deleteConfirmTargets.isNotEmpty()) {
-        val hasSafDeviceFiles = deleteConfirmTargets.any { it.sourceKind == FileSourceKind.ANDROID_SAF }
+        val hasRealDeviceFiles = deleteConfirmTargets.any { it.sourceKind != FileSourceKind.VIRTUAL_LOCAL }
         AlertDialog(
             onDismissRequest = { deleteConfirmTargets = emptyList() },
-            title = { Text(if (hasSafDeviceFiles) "Permanently Delete File(s)?" else "Delete File(s)?") },
+            title = { Text(if (hasRealDeviceFiles) "Permanently Delete Real Device File(s)?" else "Delete File(s)?") },
             text = {
                 Text(
-                    if (hasSafDeviceFiles) {
-                        "Are you sure you want to permanently delete ${deleteConfirmTargets.size} item(s) from Android device storage? This action cannot be undone."
+                    if (hasRealDeviceFiles) {
+                        "Are you sure you want to permanently delete ${deleteConfirmTargets.size} item(s) from actual Android device storage? This action cannot be undone."
                     } else {
-                        "Move ${deleteConfirmTargets.size} workspace item(s) to Recycle Bin?"
+                        "Move ${deleteConfirmTargets.size} item(s) to Recycle Bin?"
                     }
                 )
             },
@@ -1008,25 +1041,36 @@ fun FileExplorerApp(
                                 .onSuccess { deleted++ }
                                 .onFailure { lastErr = it.localizedMessage }
                         }
-                        if (lastErr != null) viewModel.showToast(lastErr!!)
-                        else viewModel.showToast(if (hasSafDeviceFiles) "Permanently deleted $deleted item(s)" else "Moved $deleted item(s) to Recycle Bin")
+                        if (lastErr != null) viewModel.showToast(lastErr)
+                        else viewModel.showToast(if (hasRealDeviceFiles) "Permanently deleted $deleted real file(s)" else "Moved $deleted item(s) to Recycle Bin")
                     }
-                }) { Text(if (hasSafDeviceFiles) "Delete Permanently" else "Delete", color = Color(0xFFFF5C67)) }
+                }) { Text(if (hasRealDeviceFiles) "Delete Permanently" else "Delete", color = Color(0xFFFF5C67)) }
             },
             dismissButton = { TextButton(onClick = { deleteConfirmTargets = emptyList() }) { Text("Cancel") } }
         )
     }
 
     propertiesTarget?.let { target ->
+        val ext = if (target.isDirectory) "Folder" else target.name.substringAfterLast('.', "None").uppercase()
+        val modifiedFormatted = if (target.lastModifiedMs > 0L) {
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(target.lastModifiedMs))
+        } else "Unknown"
+        val sourceLabel = when (target.sourceKind) {
+            FileSourceKind.ANDROID_SAF -> "Real Android Storage (SAF)"
+            FileSourceKind.MEDIA_STORE -> "Real Android MediaStore"
+            FileSourceKind.VIRTUAL_LOCAL -> "COREX Local App Storage"
+        }
         AlertDialog(
             onDismissRequest = { propertiesTarget = null },
-            title = { Text("${target.name} Properties") },
+            title = { Text("${target.name} — Properties") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Type: ${if (target.isDirectory) "Folder" else target.mimeType}", style = MaterialTheme.typography.bodySmall)
-                    Text("Source: ${if (target.sourceKind == FileSourceKind.ANDROID_SAF) "Real Android Storage (SAF)" else "Aura Local Workspace"}", style = MaterialTheme.typography.bodySmall)
-                    Text("Location: ${target.path}", style = MaterialTheme.typography.bodySmall)
-                    Text("Size: ${if (target.isDirectory) "Folder" else FileSystemManager.formatBytes(target.sizeBytes)}", style = MaterialTheme.typography.bodySmall)
+                    Text("Name: ${target.name}", style = MaterialTheme.typography.bodySmall)
+                    Text("Extension / Kind: $ext (${target.mimeType})", style = MaterialTheme.typography.bodySmall)
+                    Text("Storage Source: $sourceLabel", style = MaterialTheme.typography.bodySmall)
+                    Text("Location: ${target.relativeLocation.ifBlank { target.path }}", style = MaterialTheme.typography.bodySmall)
+                    Text("Size: ${if (target.isDirectory) "Folder" else "${FileSystemManager.formatBytes(target.sizeBytes)} (${target.sizeBytes} bytes)"}", style = MaterialTheme.typography.bodySmall)
+                    Text("Modified: $modifiedFormatted", style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = { TextButton(onClick = { propertiesTarget = null }) { Text("OK") } }
@@ -1214,6 +1258,7 @@ private fun FileEntryContextMenu(
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
     onOpenWithAndroid: () -> Unit,
+    onShare: () -> Unit,
     onCopy: () -> Unit,
     onCut: () -> Unit,
     onRename: () -> Unit,
@@ -1224,9 +1269,10 @@ private fun FileEntryContextMenu(
         DropdownMenuItem(text = { Text("Open") }, onClick = onOpen)
         if (!entry.isDirectory) {
             DropdownMenuItem(text = { Text("Open with Android App") }, onClick = onOpenWithAndroid)
+            DropdownMenuItem(text = { Text("Share") }, onClick = onShare)
         }
         DropdownMenuItem(text = { Text("Copy") }, onClick = onCopy)
-        DropdownMenuItem(text = { Text("Cut") }, onClick = onCut)
+        DropdownMenuItem(text = { Text("Cut / Move") }, onClick = onCut)
         DropdownMenuItem(text = { Text("Rename") }, onClick = onRename)
         DropdownMenuItem(text = { Text("Delete", color = Color(0xFFFF5C67)) }, onClick = onDelete)
         DropdownMenuItem(text = { Text("Properties") }, onClick = onProperties)

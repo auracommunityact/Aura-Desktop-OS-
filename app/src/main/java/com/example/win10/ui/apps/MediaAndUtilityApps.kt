@@ -59,8 +59,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.example.R
+import com.example.win10.model.DeviceFileCategory
 import com.example.win10.model.FileEntry
+import com.example.win10.model.FileSourceKind
 import com.example.win10.theme.LocalWin10Colors
 import com.example.win10.viewmodel.Win10DesktopViewModel
 import kotlinx.coroutines.delay
@@ -71,7 +72,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-// 5. PHOTOS APP
+// 5. PHOTOS APP (Real Android Device Photos via MediaStore + Authorized SAF)
 @Composable
 fun PhotosApp(
     viewModel: Win10DesktopViewModel,
@@ -80,14 +81,21 @@ fun PhotosApp(
 ) {
     val winColors = LocalWin10Colors.current
     val fsRevision by viewModel.fileSystemManager.fsRevision.collectAsState()
-    var workspaceImages by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
-    var selectedUri by remember(launchArg) { mutableStateOf(launchArg) }
+    var devicePhotos by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
+    var selectedToken by remember(launchArg) { mutableStateOf(launchArg) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var rotation by remember { mutableFloatStateOf(0f) }
 
+    fun entryToToken(entry: FileEntry): String = when (entry.sourceKind) {
+        FileSourceKind.VIRTUAL_LOCAL -> "virtual:${entry.path}"
+        FileSourceKind.ANDROID_SAF, FileSourceKind.MEDIA_STORE -> "saf:${entry.uriString}"
+    }
+
     LaunchedEffect(fsRevision) {
-        workspaceImages = viewModel.fileSystemManager.listVirtualDirectory("Pictures")
-            .filter { !it.isDirectory && it.mimeType.startsWith("image/") }
+        devicePhotos = viewModel.fileSystemManager.listDeviceCategory(DeviceFileCategory.PICTURES)
+        if (selectedToken == null && devicePhotos.isNotEmpty()) {
+            selectedToken = entryToToken(devicePhotos.first())
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFF111111))) {
@@ -99,7 +107,7 @@ fun PhotosApp(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("Photos", style = MaterialTheme.typography.titleMedium, color = winColors.textPrimary)
+            Text("Photos (${devicePhotos.size})", style = MaterialTheme.typography.titleMedium, color = winColors.textPrimary)
             Spacer(modifier = Modifier.weight(1f))
             IconButton(onClick = { zoom = (zoom - 0.25f).coerceAtLeast(0.5f) }, modifier = Modifier.size(32.dp)) {
                 Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom out", tint = winColors.textPrimary)
@@ -111,7 +119,7 @@ fun PhotosApp(
             IconButton(onClick = { rotation = (rotation + 90f) % 360f }, modifier = Modifier.size(32.dp)) {
                 Icon(Icons.Filled.RotateRight, contentDescription = "Rotate", tint = winColors.textPrimary)
             }
-            OutlinedButton(onClick = onPickAndroidPhoto) { Text("Import Photo") }
+            OutlinedButton(onClick = onPickAndroidPhoto) { Text("Pick Photo") }
         }
 
         Box(
@@ -121,45 +129,46 @@ fun PhotosApp(
             val imgMod = Modifier
                 .fillMaxSize()
                 .graphicsLayer(scaleX = zoom, scaleY = zoom, rotationZ = rotation)
+            val current = selectedToken
             when {
-                selectedUri == null || selectedUri == "builtin:blue" -> {
-                    Image(painterResource(R.drawable.img_win10_blue_wallpaper_1796707971713), contentDescription = "Default Blue Wallpaper", contentScale = ContentScale.Fit, modifier = imgMod)
+                current == null -> {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(20.dp)
+                    ) {
+                        Text("No device photos loaded yet.", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                        Text(
+                            "Use Pick Photo (Android Photo Picker) or authorize your Pictures / DCIM folder via SAF in COREX File Explorer.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.LightGray
+                        )
+                    }
                 }
-                selectedUri == "builtin:sunset" -> {
-                    Image(painterResource(R.drawable.img_win10_sunset_wallpaper_1796707973583), contentDescription = "Alpine Twilight", contentScale = ContentScale.Fit, modifier = imgMod)
-                }
-                selectedUri!!.startsWith("virtual:") -> {
-                    val f = viewModel.fileSystemManager.folderFile(selectedUri!!.removePrefix("virtual:"))
+                current.startsWith("virtual:") -> {
+                    val f = viewModel.fileSystemManager.folderFile(current.removePrefix("virtual:"))
                     AsyncImage(model = f, contentDescription = f.name, contentScale = ContentScale.Fit, modifier = imgMod)
                 }
-                selectedUri!!.startsWith("saf:") -> {
-                    AsyncImage(model = selectedUri!!.removePrefix("saf:"), contentDescription = "Android photo", contentScale = ContentScale.Fit, modifier = imgMod)
+                current.startsWith("saf:") -> {
+                    AsyncImage(model = current.removePrefix("saf:"), contentDescription = "Device photo", contentScale = ContentScale.Fit, modifier = imgMod)
                 }
             }
         }
 
-        // Filmstrip selector
-        LazyRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(winColors.windowSurface)
-                .padding(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            item {
-                PhotoStripChip("Hero Blue", selectedUri == null || selectedUri == "builtin:blue") {
-                    selectedUri = "builtin:blue"; zoom = 1f; rotation = 0f
-                }
-            }
-            item {
-                PhotoStripChip("Alpine Twilight", selectedUri == "builtin:sunset") {
-                    selectedUri = "builtin:sunset"; zoom = 1f; rotation = 0f
-                }
-            }
-            items(workspaceImages, key = { it.id }) { img ->
-                val token = "virtual:${img.path}"
-                PhotoStripChip(img.name, selectedUri == token) {
-                    selectedUri = token; zoom = 1f; rotation = 0f
+        // Real Device Photo Filmstrip
+        if (devicePhotos.isNotEmpty()) {
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(winColors.windowSurface)
+                    .padding(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(devicePhotos, key = { it.id }) { img ->
+                    val token = entryToToken(img)
+                    PhotoStripChip(img.name, selectedToken == token) {
+                        selectedToken = token; zoom = 1f; rotation = 0f
+                    }
                 }
             }
         }
@@ -237,8 +246,8 @@ fun MediaPlayerApp(
     }
 
     LaunchedEffect(fsRevision) {
-        val music = viewModel.fileSystemManager.listVirtualDirectory("Music")
-        val videos = viewModel.fileSystemManager.listVirtualDirectory("Videos")
+        val music = viewModel.fileSystemManager.listDeviceCategory(DeviceFileCategory.MUSIC)
+        val videos = viewModel.fileSystemManager.listDeviceCategory(DeviceFileCategory.VIDEOS)
         libraryFiles = (music + videos).filter { !it.isDirectory }
     }
 
@@ -297,17 +306,21 @@ fun MediaPlayerApp(
         }
 
         HorizontalDivider(color = winColors.divider)
-        Text("Workspace Music & Videos (${libraryFiles.size})", style = MaterialTheme.typography.labelLarge, color = winColors.textSecondary)
+        Text("Device Music & Videos (${libraryFiles.size})", style = MaterialTheme.typography.labelLarge, color = winColors.textSecondary)
         if (libraryFiles.isEmpty()) {
-            Text("Import an MP3/WAV/OGG/MP4 file into Music or Videos to play it here.", style = MaterialTheme.typography.bodySmall, color = winColors.textSecondary)
+            Text("Authorize your Music or Movies folder via SAF in COREX File Explorer or pick a media file to play it here.", style = MaterialTheme.typography.bodySmall, color = winColors.textSecondary)
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(libraryFiles, key = { it.id }) { item ->
+                    val token = when (item.sourceKind) {
+                        FileSourceKind.VIRTUAL_LOCAL -> "virtual:${item.path}"
+                        FileSourceKind.ANDROID_SAF, FileSourceKind.MEDIA_STORE -> "saf:${item.uriString}"
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(winColors.windowSurface)
-                            .clickable { playSource("virtual:${item.path}") }
+                            .clickable { playSource(token) }
                             .padding(10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {

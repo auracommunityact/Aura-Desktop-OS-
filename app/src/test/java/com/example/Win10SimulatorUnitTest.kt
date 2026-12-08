@@ -2,6 +2,7 @@ package com.example
 
 import com.example.win10.browser.CorexGeckoRuntime
 import com.example.win10.manager.AccountManager
+import com.example.win10.manager.AndroidDeviceStorageProvider
 import com.example.win10.manager.ApplicationRegistry
 import com.example.win10.manager.CorexKeyboardShortcuts
 import com.example.win10.manager.CorexShortcutAction
@@ -10,17 +11,24 @@ import com.example.win10.manager.DesktopManager
 import com.example.win10.manager.FileSystemManager
 import com.example.win10.manager.PointerGestureAction
 import com.example.win10.manager.PointerManager
+import com.example.win10.manager.ThemeManager
 import com.example.win10.manager.WindowManager
 import com.example.win10.model.CursorShape
+import com.example.win10.model.DesktopIconSizePreset
+import com.example.win10.model.DeviceFileCategory
 import com.example.win10.model.FileEntry
 import com.example.win10.model.FileSortField
 import com.example.win10.model.FileSourceKind
+import com.example.win10.model.LeftClickBehavior
+import com.example.win10.model.PointerColorPreset
 import com.example.win10.model.PointerSettings
+import com.example.win10.model.PointerShapeOption
 import com.example.win10.model.ResizeEdge
 import com.example.win10.model.SearchEngine
 import com.example.win10.model.SnapMode
 import com.example.win10.model.WallpaperFitMode
 import com.example.win10.model.Win10AppId
+import com.example.win10.ui.shell.CorexPointerSizing
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -377,5 +385,147 @@ class Win10SimulatorUnitTest {
         assertTrue(ApplicationRegistry.search("terminal").any { it.appId == Win10AppId.TERMINAL })
         assertTrue(ApplicationRegistry.search("explorer").any { it.appId == Win10AppId.FILE_EXPLORER })
         assertTrue(ApplicationRegistry.search("recycle").any { it.appId == Win10AppId.RECYCLE_BIN })
+    }
+
+    @Test
+    fun pointerSizing_calibrates1PercentPixelTo100PercentCapitalLetterAndPreservesHotspot() {
+        val density = 3.0f
+        val displayScale = 1.0f
+
+        // All 14 required pointer shapes & 6 color presets must exist
+        assertEquals(14, PointerShapeOption.entries.size)
+        assertEquals(6, PointerColorPreset.entries.size)
+
+        // 1% must be ~1.5 physical screen pixels (genuinely point-sized)
+        val size1 = CorexPointerSizing.computeCursorSizePx(1, density, displayScale)
+        assertEquals(1.5f, size1, 0.01f)
+
+        // Monotonic scaling across requested reference points: 1% < 10% < 25% < 50% < 75% < 100%
+        val size10 = CorexPointerSizing.computeCursorSizePx(10, density, displayScale)
+        val size25 = CorexPointerSizing.computeCursorSizePx(25, density, displayScale)
+        val size50 = CorexPointerSizing.computeCursorSizePx(50, density, displayScale)
+        val size75 = CorexPointerSizing.computeCursorSizePx(75, density, displayScale)
+        val size100 = CorexPointerSizing.computeCursorSizePx(100, density, displayScale)
+        assertTrue(size1 < size10)
+        assertTrue(size10 < size25)
+        assertTrue(size25 < size50)
+        assertTrue(size50 < size75)
+        assertTrue(size75 < size100)
+
+        // 100% must match capital letter reference height (38dp * density * displayScale)
+        assertEquals(CorexPointerSizing.CAPITAL_LETTER_REF_DP * density * displayScale, size100, 0.05f)
+
+        // Hotspot offset for arrow pointers stays anchored at (0, 0) across normal sizes
+        for (pct in listOf(10, 25, 50, 75, 100)) {
+            val sz = CorexPointerSizing.computeCursorSizePx(pct, density, displayScale)
+            val (ox, oy) = CorexPointerSizing.computeHotspotOffsetPx(PointerShapeOption.WINDOWS_ARROW, sz)
+            assertEquals(0f, ox, 0.001f)
+            assertEquals(0f, oy, 0.001f)
+
+            // Centered cursors (Crosshair, I-Beam, Move, Resize) stay centered on (-sz/2, -sz/2)
+            val (cx, cy) = CorexPointerSizing.computeHotspotOffsetPx(PointerShapeOption.PRECISION_CROSSHAIR, sz)
+            assertEquals(-sz * 0.5f, cx, 0.01f)
+            assertEquals(-sz * 0.5f, cy, 0.01f)
+        }
+
+        // Automatic context-aware shape resolution
+        assertEquals(PointerShapeOption.BLACK_ARROW to false, CorexPointerSizing.resolveEffectiveShape(CursorShape.ARROW, PointerShapeOption.BLACK_ARROW))
+        assertEquals(PointerShapeOption.HAND to false, CorexPointerSizing.resolveEffectiveShape(CursorShape.HAND, PointerShapeOption.WINDOWS_ARROW))
+        assertEquals(PointerShapeOption.TEXT_IBEAM to false, CorexPointerSizing.resolveEffectiveShape(CursorShape.TEXT_IBEAM, PointerShapeOption.WINDOWS_ARROW))
+        assertEquals(PointerShapeOption.MOVE to false, CorexPointerSizing.resolveEffectiveShape(CursorShape.MOVE, PointerShapeOption.WINDOWS_ARROW))
+        assertEquals(PointerShapeOption.RESIZE_EW to false, CorexPointerSizing.resolveEffectiveShape(CursorShape.RESIZE_EW, PointerShapeOption.WINDOWS_ARROW))
+        assertEquals(PointerShapeOption.RESIZE_NS to false, CorexPointerSizing.resolveEffectiveShape(CursorShape.RESIZE_NS, PointerShapeOption.WINDOWS_ARROW))
+        assertEquals(PointerShapeOption.RESIZE_DIAGONAL to false, CorexPointerSizing.resolveEffectiveShape(CursorShape.RESIZE_NWSE, PointerShapeOption.WINDOWS_ARROW))
+        assertEquals(PointerShapeOption.RESIZE_DIAGONAL to true, CorexPointerSizing.resolveEffectiveShape(CursorShape.RESIZE_NESW, PointerShapeOption.WINDOWS_ARROW))
+        assertEquals(PointerShapeOption.PRECISION_CROSSHAIR to false, CorexPointerSizing.resolveEffectiveShape(CursorShape.CROSSHAIR, PointerShapeOption.WINDOWS_ARROW))
+        assertEquals(PointerShapeOption.BUSY to false, CorexPointerSizing.resolveEffectiveShape(CursorShape.LOADING, PointerShapeOption.WINDOWS_ARROW))
+    }
+
+    @Test
+    fun desktopManager_scalesIconsFrom50To200PercentAndReflowsWithoutOverlap() {
+        val m50 = DesktopManager.computeGridMetrics(0.50f, workspaceWidthDp = 900f, workspaceHeightDp = 500f)
+        val mSmall = DesktopManager.computeGridMetrics(DesktopIconSizePreset.SMALL.scale, 900f, 500f)
+        val mMedium = DesktopManager.computeGridMetrics(DesktopIconSizePreset.MEDIUM.scale, 900f, 500f)
+        val mLarge = DesktopManager.computeGridMetrics(DesktopIconSizePreset.LARGE.scale, 900f, 500f)
+        val m200 = DesktopManager.computeGridMetrics(2.00f, 900f, 500f)
+
+        assertTrue(m50.iconGraphicDp < mSmall.iconGraphicDp)
+        assertTrue(mSmall.iconGraphicDp < mMedium.iconGraphicDp)
+        assertTrue(mMedium.iconGraphicDp < mLarge.iconGraphicDp)
+        assertTrue(mLarge.iconGraphicDp < m200.iconGraphicDp)
+
+        assertEquals(DesktopIconSizePreset.SMALL, ThemeManager.inferDesktopIconPreset(0.75f))
+        assertEquals(DesktopIconSizePreset.MEDIUM, ThemeManager.inferDesktopIconPreset(1.00f))
+        assertEquals(DesktopIconSizePreset.LARGE, ThemeManager.inferDesktopIconPreset(1.40f))
+        assertEquals(DesktopIconSizePreset.CUSTOM, ThemeManager.inferDesktopIconPreset(1.65f))
+
+        // Reflowing into a tighter grid (e.g. 200% icon scale) must keep all icons inside bounds with zero overlaps
+        val dm = DesktopManager()
+        dm.setIconScale(2.00f, DesktopIconSizePreset.CUSTOM)
+        dm.reflowToGrid(maxCols = m200.maxCols, maxRows = m200.maxRows)
+        val reflowed = dm.icons.value
+        val uniqueCells = reflowed.map { it.col to it.row }.toSet()
+        assertEquals("No two desktop icons may overlap after grid reflow", reflowed.size, uniqueCells.size)
+        assertTrue(reflowed.all { it.col in 0 until m200.maxCols && it.row in 0 until m200.maxRows })
+    }
+
+    @Test
+    fun touchGestureStateMachine_honorsSwappedButtonsScrollTogglesAndDragSensitivity() {
+        val sm = CorexTouchGestureStateMachine()
+
+        // Left-handed swapped click behavior turns single tap into RightClick and 2nd-finger tap into LeftClick
+        val swappedSettings = PointerSettings(
+            leftClickBehavior = LeftClickBehavior.SWAPPED,
+            rightClickGestureEnabled = true,
+            scrollGestureEnabled = true,
+            horizontalScrollEnabled = false,
+            naturalScrollDirection = true
+        )
+        sm.onPointerDown(1L, 100f, 100f, 1000L)
+        assertEquals(listOf(PointerGestureAction.RightClick), sm.onPointerUp(1L, 1060L, swappedSettings, remainingPressedCount = 0))
+
+        sm.onPointerDown(2L, 100f, 100f, 2000L)
+        sm.onPointerDown(3L, 200f, 100f, 2030L)
+        assertEquals(listOf(PointerGestureAction.LeftClick), sm.onPointerUp(3L, 2080L, swappedSettings, remainingPressedCount = 1))
+        sm.onPointerUp(2L, 2120L, swappedSettings, remainingPressedCount = 0)
+
+        // Natural scroll direction reverses vertical sign & horizontalScrollEnabled = false zeroes horizontal delta
+        sm.onPointerDown(4L, 100f, 100f, 3000L)
+        sm.onPointerDown(5L, 220f, 200f, 3030L)
+        val scrollActions = sm.onPointerMove(5L, 260f, 160f, 3080L, swappedSettings)
+        val scroll = scrollActions.filterIsInstance<PointerGestureAction.Scroll>().firstOrNull()
+        assertNotNull(scroll)
+        assertEquals(0f, scroll!!.hScrollSteps, 0.001f)
+        assertTrue("Natural scroll should invert upward drag sign", scroll.vScrollSteps < 0f)
+        sm.onPointerUp(5L, 3120L, swappedSettings, remainingPressedCount = 1)
+        sm.onPointerUp(4L, 3150L, swappedSettings, remainingPressedCount = 0)
+
+        // Disabling right-click & scroll gestures suppresses them cleanly
+        val disabledSettings = PointerSettings(
+            rightClickGestureEnabled = false,
+            scrollGestureEnabled = false
+        )
+        sm.onPointerDown(6L, 100f, 100f, 4000L)
+        sm.onPointerDown(7L, 220f, 200f, 4030L)
+        assertTrue(sm.onPointerMove(7L, 220f, 140f, 4080L, disabledSettings).isEmpty())
+        assertTrue(sm.onPointerUp(7L, 4100L, disabledSettings, remainingPressedCount = 1).isEmpty())
+        sm.onPointerUp(6L, 4140L, disabledSettings, remainingPressedCount = 0)
+
+        // Higher drag sensitivity lowers hold-to-drag threshold
+        val lowDrag = sm.effectiveDragHoldThresholdMs(PointerSettings(dragSensitivity = 0.5f))
+        val highDrag = sm.effectiveDragHoldThresholdMs(PointerSettings(dragSensitivity = 2.0f))
+        assertTrue(highDrag < lowDrag)
+    }
+
+    @Test
+    fun androidDeviceStorageProvider_matchesRealFileCategoriesAccurately() {
+        assertTrue(AndroidDeviceStorageProvider.matchesCategory("IMG_2026.jpg", "image/jpeg", DeviceFileCategory.PICTURES))
+        assertTrue(AndroidDeviceStorageProvider.matchesCategory("clip.mp4", "video/mp4", DeviceFileCategory.VIDEOS))
+        assertTrue(AndroidDeviceStorageProvider.matchesCategory("track.flac", "audio/flac", DeviceFileCategory.MUSIC))
+        assertTrue(AndroidDeviceStorageProvider.matchesCategory("report.pdf", "application/pdf", DeviceFileCategory.DOCUMENTS))
+        assertTrue(AndroidDeviceStorageProvider.matchesCategory("notes.docx", "application/octet-stream", DeviceFileCategory.DOCUMENTS))
+        assertTrue(AndroidDeviceStorageProvider.matchesCategory("corex.apk", "application/vnd.android.package-archive", DeviceFileCategory.APKS_AND_ARCHIVES))
+        assertTrue(AndroidDeviceStorageProvider.matchesCategory("backup.7z", "application/octet-stream", DeviceFileCategory.APKS_AND_ARCHIVES))
+        assertFalse(AndroidDeviceStorageProvider.matchesCategory("photo.png", "image/png", DeviceFileCategory.APKS_AND_ARCHIVES))
     }
 }

@@ -14,6 +14,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.win10.model.ClipboardOp
+import com.example.win10.model.DeviceFileCategory
 import com.example.win10.model.FileClipboardState
 import com.example.win10.model.FileEntry
 import com.example.win10.model.FileSortField
@@ -45,6 +46,7 @@ class FileSystemManager(private val context: Context) {
     private val recycleAdapter = moshi.adapter<List<RecycleBinItem>>(recycleListType)
 
     private var activeUserId: String = "default"
+    val deviceStorageProvider = AndroidDeviceStorageProvider(context)
 
     private val _safTreeUri = MutableStateFlow<String?>(null)
     val safTreeUri: StateFlow<String?> = _safTreeUri.asStateFlow()
@@ -54,6 +56,9 @@ class FileSystemManager(private val context: Context) {
 
     private val _safMounts = MutableStateFlow<List<SafMountInfo>>(emptyList())
     val safMounts: StateFlow<List<SafMountInfo>> = _safMounts.asStateFlow()
+
+    private val _safPermissionRevokedNotice = MutableStateFlow<String?>(null)
+    val safPermissionRevokedNotice: StateFlow<String?> = _safPermissionRevokedNotice.asStateFlow()
 
     private val _clipboard = MutableStateFlow(FileClipboardState())
     val clipboard: StateFlow<FileClipboardState> = _clipboard.asStateFlow()
@@ -67,6 +72,43 @@ class FileSystemManager(private val context: Context) {
     private val _fsRevision = MutableStateFlow(0)
     val fsRevision: StateFlow<Int> = _fsRevision.asStateFlow()
 
+    fun startObservingDeviceStorage() {
+        deviceStorageProvider.startObserving {
+            verifyPersistedSafPermissions()
+            bumpRevision()
+        }
+    }
+
+    fun stopObservingDeviceStorage() {
+        deviceStorageProvider.stopObserving()
+    }
+
+    fun verifyPersistedSafPermissions(): Boolean {
+        val previousMounts = _safMounts.value
+        refreshPersistedSafMountsLocked()
+        val currentUris = _safMounts.value.map { it.uriString }.toSet()
+        val revoked = previousMounts.firstOrNull { it.uriString !in currentUris }
+        val activeUri = _safTreeUri.value
+        val activeRevoked = activeUri != null && !hasPersistedSafPermission(activeUri)
+        if (activeRevoked) {
+            val fallback = _safMounts.value.firstOrNull()
+            _safTreeUri.value = fallback?.uriString
+            _safTreeLabel.value = fallback?.label
+        }
+        if (revoked != null || activeRevoked) {
+            val label = revoked?.label ?: _safTreeLabel.value ?: "Android Storage"
+            _safPermissionRevokedNotice.value =
+                "Storage access for '$label' was revoked or disconnected. Re-authorize via SAF to continue accessing real device files."
+            bumpRevision()
+            return false
+        }
+        return true
+    }
+
+    fun dismissRevokedNotice() {
+        _safPermissionRevokedNotice.value = null
+    }
+
     suspend fun initialize(userId: String) = withContext(Dispatchers.IO) {
         activeUserId = userId.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "default" }
         ensureWorkspaceDirectories()
@@ -76,7 +118,12 @@ class FileSystemManager(private val context: Context) {
         if (persistedUri != null && hasPersistedSafPermission(persistedUri)) {
             _safTreeUri.value = persistedUri
             _safTreeLabel.value = prefs[keySafTreeLabel] ?: labelFromTreeUri(Uri.parse(persistedUri))
+            _safPermissionRevokedNotice.value = null
         } else {
+            if (persistedUri != null) {
+                _safPermissionRevokedNotice.value =
+                    "Previously authorized folder '${prefs[keySafTreeLabel] ?: "Device Storage"}' is no longer accessible. Authorize a device folder via SAF."
+            }
             val firstMount = _safMounts.value.firstOrNull()
             _safTreeUri.value = firstMount?.uriString
             _safTreeLabel.value = firstMount?.label
@@ -123,6 +170,7 @@ class FileSystemManager(private val context: Context) {
             }
             _safTreeUri.value = uri.toString()
             _safTreeLabel.value = label
+            _safPermissionRevokedNotice.value = null
             refreshPersistedSafMountsLocked()
             bumpRevision()
             SafMountInfo(uriString = uri.toString(), label = label, isWritable = writable)
@@ -404,6 +452,10 @@ class FileSystemManager(private val context: Context) {
                     val renamed = DocumentsContract.renameDocument(context.contentResolver, docUri, safe)
                     requireNotNull(renamed) { "Android storage provider did not allow renaming '${entry.name}'." }
                 }
+                FileSourceKind.MEDIA_STORE -> {
+                    val uriStr = requireNotNull(entry.uriString) { "MediaStore URI missing." }
+                    deviceStorageProvider.renameMediaStoreEntry(uriStr, safe).getOrThrow()
+                }
             }
             bumpRevision()
         }
@@ -437,14 +489,18 @@ class FileSystemManager(private val context: Context) {
                             pasted++
                         }
                     }
-                    FileSourceKind.ANDROID_SAF -> {
+                    FileSourceKind.ANDROID_SAF, FileSourceKind.MEDIA_STORE -> {
                         if (!entry.isDirectory && entry.uriString != null) {
                             val srcUri = Uri.parse(entry.uriString)
                             context.contentResolver.openInputStream(srcUri)?.use { input ->
                                 FileOutputStream(targetFile).use { output -> input.copyTo(output) }
                             }
                             if (clip.operation == ClipboardOp.CUT) {
-                                runCatching { DocumentsContract.deleteDocument(context.contentResolver, srcUri) }
+                                if (entry.sourceKind == FileSourceKind.ANDROID_SAF) {
+                                    runCatching { DocumentsContract.deleteDocument(context.contentResolver, srcUri) }
+                                } else {
+                                    runCatching { context.contentResolver.delete(srcUri, null, null) }
+                                }
                             }
                             pasted++
                         }
@@ -471,8 +527,24 @@ class FileSystemManager(private val context: Context) {
                 var pasted = 0
 
                 for (entry in clip.entries) {
-                    if (entry.isDirectory) continue
                     val safeName = sanitizeFileName(entry.name)
+                    if (entry.isDirectory) {
+                        val createdDir = DocumentsContract.createDocument(
+                            context.contentResolver,
+                            parentUri,
+                            DocumentsContract.Document.MIME_TYPE_DIR,
+                            safeName
+                        ) ?: continue
+                        if (entry.sourceKind == FileSourceKind.VIRTUAL_LOCAL) {
+                            copyLocalDirIntoSaf(folderFile(entry.path), createdDir)
+                            if (clip.operation == ClipboardOp.CUT) {
+                                folderFile(entry.path).deleteRecursively()
+                            }
+                            pasted++
+                        }
+                        continue
+                    }
+
                     val mime = entry.mimeType.ifBlank { guessMimeType(safeName) }
                     val newDocUri = DocumentsContract.createDocument(
                         context.contentResolver,
@@ -496,7 +568,7 @@ class FileSystemManager(private val context: Context) {
                                 pasted++
                             }
                         }
-                        FileSourceKind.ANDROID_SAF -> {
+                        FileSourceKind.ANDROID_SAF, FileSourceKind.MEDIA_STORE -> {
                             val srcUri = entry.uriString?.let { Uri.parse(it) } ?: continue
                             context.contentResolver.openInputStream(srcUri)?.use { input ->
                                 context.contentResolver.openOutputStream(newDocUri)?.use { output ->
@@ -504,7 +576,11 @@ class FileSystemManager(private val context: Context) {
                                 }
                             }
                             if (clip.operation == ClipboardOp.CUT) {
-                                runCatching { DocumentsContract.deleteDocument(context.contentResolver, srcUri) }
+                                if (entry.sourceKind == FileSourceKind.ANDROID_SAF) {
+                                    runCatching { DocumentsContract.deleteDocument(context.contentResolver, srcUri) }
+                                } else {
+                                    runCatching { context.contentResolver.delete(srcUri, null, null) }
+                                }
                             }
                             pasted++
                         }
@@ -518,6 +594,34 @@ class FileSystemManager(private val context: Context) {
                 pasted
             }
         }
+
+    private fun copyLocalDirIntoSaf(localDir: File, targetParentSafUri: Uri) {
+        localDir.listFiles()?.forEach { child ->
+            if (child.name.startsWith(".")) return@forEach
+            val safe = runCatching { sanitizeFileName(child.name) }.getOrNull() ?: return@forEach
+            if (child.isDirectory) {
+                val subUri = DocumentsContract.createDocument(
+                    context.contentResolver,
+                    targetParentSafUri,
+                    DocumentsContract.Document.MIME_TYPE_DIR,
+                    safe
+                ) ?: return@forEach
+                copyLocalDirIntoSaf(child, subUri)
+            } else {
+                val fileUri = DocumentsContract.createDocument(
+                    context.contentResolver,
+                    targetParentSafUri,
+                    guessMimeType(safe),
+                    safe
+                ) ?: return@forEach
+                child.inputStream().use { input ->
+                    context.contentResolver.openOutputStream(fileUri)?.use { output ->
+                        input.copyTo(output)
+                    }
+                }
+            }
+        }
+    }
 
     suspend fun deleteEntry(entry: FileEntry, permanentWorkspaceDelete: Boolean = false): Result<Unit> =
         withContext(Dispatchers.IO) {
@@ -555,21 +659,29 @@ class FileSystemManager(private val context: Context) {
                         val deleted = DocumentsContract.deleteDocument(context.contentResolver, uri)
                         require(deleted) { "Android storage provider refused to delete '${entry.name}'." }
                     }
+                    FileSourceKind.MEDIA_STORE -> {
+                        val uriStr = requireNotNull(entry.uriString) { "MediaStore URI missing." }
+                        deviceStorageProvider.deleteMediaStoreEntry(uriStr).getOrThrow()
+                    }
                 }
                 bumpRevision()
             }
         }
 
-    fun openEntryWithAndroidApp(entry: FileEntry): Result<Unit> = runCatching {
-        require(!entry.isDirectory) { "Select a file to open in an external Android app." }
-        val targetUri: Uri = when (entry.sourceKind) {
-            FileSourceKind.ANDROID_SAF -> Uri.parse(requireNotNull(entry.uriString))
+    fun resolveShareableUri(entry: FileEntry): Uri {
+        return when (entry.sourceKind) {
+            FileSourceKind.ANDROID_SAF, FileSourceKind.MEDIA_STORE -> Uri.parse(requireNotNull(entry.uriString))
             FileSourceKind.VIRTUAL_LOCAL -> {
                 val file = folderFile(entry.path)
                 require(file.exists()) { "File not found." }
                 FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
             }
         }
+    }
+
+    fun openEntryWithAndroidApp(entry: FileEntry): Result<Unit> = runCatching {
+        require(!entry.isDirectory) { "Select a file to open in an external Android app." }
+        val targetUri = resolveShareableUri(entry)
         val mime = entry.mimeType.takeIf { it.isNotBlank() && it != "application/octet-stream" }
             ?: guessMimeType(entry.name)
         val viewIntent = Intent(Intent.ACTION_VIEW).apply {
@@ -584,6 +696,129 @@ class FileSystemManager(private val context: Context) {
         } catch (_: ActivityNotFoundException) {
             error("No installed Android application can open '${entry.name}' ($mime).")
         }
+    }
+
+    fun shareEntries(entries: List<FileEntry>): Result<Unit> = runCatching {
+        val files = entries.filter { !it.isDirectory }
+        require(files.isNotEmpty()) { "Select at least one file to share." }
+        val uris = ArrayList(files.map { resolveShareableUri(it) })
+        val intent = if (uris.size == 1) {
+            val single = files.first()
+            val mime = single.mimeType.takeIf { it.isNotBlank() } ?: guessMimeType(single.name)
+            Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uris.first())
+                putExtra(Intent.EXTRA_SUBJECT, single.name)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "*/*"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        val chooser = Intent.createChooser(intent, "Share ${files.size} file(s)").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(chooser)
+    }
+
+    /**
+     * Lists REAL Android device files for a category (Pictures, Videos, Music, Documents,
+     * Downloads, APKs & Archives) by querying real MediaStore + all authorized SAF folders.
+     * Never generates fake files or placeholder entries.
+     */
+    suspend fun listDeviceCategory(category: DeviceFileCategory): List<FileEntry> = withContext(Dispatchers.IO) {
+        verifyPersistedSafPermissions()
+        val combined = mutableListOf<FileEntry>()
+        combined += deviceStorageProvider.queryCategory(category)
+
+        // Also scan all authorized SAF folders for real files matching this category
+        val mounts = _safMounts.value
+        for (mount in mounts) {
+            val isDownloadMount = mount.label.contains("Download", ignoreCase = true)
+            val safItems = collectSafFilesMatchingCategory(
+                treeUriString = mount.uriString,
+                category = category,
+                includeAllInDownloadsMount = category == DeviceFileCategory.DOWNLOADS && isDownloadMount,
+                maxDepth = 3,
+                maxItems = 250
+            )
+            combined += safItems
+        }
+
+        // For Downloads/Documents, also include any real files saved by COREX apps (e.g., Notepad/Paint/Downloads)
+        val localSubfolder = when (category) {
+            DeviceFileCategory.DOWNLOADS -> "Downloads"
+            DeviceFileCategory.DOCUMENTS -> "Documents"
+            DeviceFileCategory.PICTURES -> "Pictures"
+            DeviceFileCategory.MUSIC -> "Music"
+            DeviceFileCategory.VIDEOS -> "Videos"
+            DeviceFileCategory.APKS_AND_ARCHIVES -> "Downloads"
+        }
+        val localRealFiles = listVirtualDirectory(localSubfolder).filter { entry ->
+            !entry.isDirectory && AndroidDeviceStorageProvider.matchesCategory(entry.name, entry.mimeType, category)
+        }
+        combined += localRealFiles
+
+        combined.distinctBy { entry ->
+            // Prefer SAF/MediaStore real device URI deduplicated by name + size
+            "${entry.name.lowercase()}:${entry.sizeBytes}"
+        }
+    }
+
+    suspend fun listRecentDeviceFiles(): List<FileEntry> = withContext(Dispatchers.IO) {
+        verifyPersistedSafPermissions()
+        val mediaRecent = deviceStorageProvider.queryRecentMedia(limit = 30)
+        val safRecent = mutableListOf<FileEntry>()
+        _safMounts.value.take(3).forEach { mount ->
+            safRecent += listSafDirectory(mount.uriString, null).getOrNull().orEmpty().filter { !it.isDirectory }
+        }
+        (mediaRecent + safRecent + _recentFiles.value)
+            .distinctBy { "${it.name.lowercase()}:${it.sizeBytes}" }
+            .sortedByDescending { it.lastModifiedMs }
+            .take(35)
+    }
+
+    suspend fun searchAllDeviceFiles(query: String): List<FileEntry> = withContext(Dispatchers.IO) {
+        val q = query.trim()
+        if (q.isEmpty()) return@withContext emptyList()
+        val mediaHits = deviceStorageProvider.searchMediaStore(q, limit = 50)
+        val safHits = mutableListOf<FileEntry>()
+        for (mount in _safMounts.value) {
+            if (safHits.size >= 60) break
+            safHits += searchSafDirectory(mount.uriString, q, maxDepth = 3)
+        }
+        val workspaceHits = searchVirtualFiles(q)
+        (safHits + mediaHits + workspaceHits).distinctBy { "${it.name.lowercase()}:${it.sizeBytes}:${it.isDirectory}" }
+    }
+
+    private suspend fun collectSafFilesMatchingCategory(
+        treeUriString: String,
+        category: DeviceFileCategory,
+        includeAllInDownloadsMount: Boolean,
+        maxDepth: Int,
+        maxItems: Int
+    ): List<FileEntry> {
+        val result = mutableListOf<FileEntry>()
+        suspend fun walk(parentDocId: String?, depth: Int) {
+            if (depth > maxDepth || result.size >= maxItems) return
+            val children = listSafDirectory(treeUriString, parentDocId).getOrNull().orEmpty()
+            for (item in children) {
+                if (result.size >= maxItems) return
+                if (item.isDirectory) {
+                    if (depth < maxDepth) walk(item.path, depth + 1)
+                } else if (includeAllInDownloadsMount ||
+                    AndroidDeviceStorageProvider.matchesCategory(item.name, item.mimeType, category)
+                ) {
+                    result += item
+                }
+            }
+        }
+        walk(null, 0)
+        return result
     }
 
     suspend fun restoreFromRecycleBin(itemId: String): Result<Unit> = withContext(Dispatchers.IO) {

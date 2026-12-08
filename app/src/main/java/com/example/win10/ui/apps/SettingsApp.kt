@@ -66,6 +66,7 @@ import com.example.win10.manager.ApplicationRegistry
 import com.example.win10.manager.CorexKeyboardShortcuts
 import com.example.win10.manager.FileSystemManager
 import com.example.win10.model.CursorAppearance
+import com.example.win10.model.DesktopIconSizePreset
 import com.example.win10.model.PointerSettings
 import com.example.win10.model.ScreenOrientationPref
 import com.example.win10.model.TaskbarSearchMode
@@ -212,158 +213,11 @@ fun SettingsApp(
                 }
 
                 Win10SettingsCategory.DEVICES -> {
-                    val ps = personalization.pointerSettings
-                    val pointerState by viewModel.pointerManager.state.collectAsState()
-                    val hwKeyboardConnected = CorexKeyboardShortcuts.isHardwareKeyboardConnected(configuration)
-
-                    SettingsBadgeHeader("Direct-Touch Desktop Cursor & Pointer Settings", isAndroidNative = false)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(winColors.windowSurface)
-                            .border(1.dp, CorexPalette.CoreBlue.copy(alpha = 0.6f))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text("Multi-Touch Desktop Cursor Gestures", style = MaterialTheme.typography.labelLarge, color = CorexPalette.ElectricCyan)
-                        Text("• 1-finger drag anywhere: Move arrow cursor smoothly", style = MaterialTheme.typography.labelSmall, color = winColors.textSecondary)
-                        Text("• Single tap: Left click  •  2 quick taps: Double click", style = MaterialTheme.typography.labelSmall, color = winColors.textSecondary)
-                        Text("• Hold Finger 1 + tap Finger 2: Right click (context menu)", style = MaterialTheme.typography.labelSmall, color = winColors.textSecondary)
-                        Text("• Hold Finger 1 + slide Finger 2: Scroll vertically & horizontally", style = MaterialTheme.typography.labelSmall, color = winColors.textSecondary)
-                        Text("• Press & hold + drag: Drag windows, resize edges, move desktop icons", style = MaterialTheme.typography.labelSmall, color = winColors.textSecondary)
-                    }
-
-                    SettingSwitchRow(
-                        label = "Direct-Touch Desktop Arrow Cursor Mode",
-                        checked = ps.touchPointerModeEnabled
-                    ) { enabled ->
-                        viewModel.updatePointerSettings { it.copy(touchPointerModeEnabled = enabled) }
-                    }
-
-                    SettingSwitchRow(
-                        label = "Show Desktop Arrow Cursor",
-                        checked = pointerState.enabled
-                    ) { enabled ->
-                        viewModel.pointerManager.setEnabled(enabled)
-                        scope.launch {
-                            viewModel.themeManager.update {
-                                it.copy(
-                                    pointerEnabled = enabled,
-                                    pointerSettings = it.pointerSettings.copy(
-                                        touchPointerModeEnabled = if (!enabled) false else it.pointerSettings.touchPointerModeEnabled
-                                    )
-                                )
-                            }
-                        }
-                    }
-
-                    // 1. Cursor Sensitivity (0.25x - 3.0x, default 1.0x)
-                    PointerSliderSetting(
-                        title = "Cursor Sensitivity",
-                        valueLabel = String.format(Locale.US, "%.2fx", ps.cursorSensitivity),
-                        value = ps.cursorSensitivity,
-                        valueRange = 0.25f..3.0f,
-                        testTag = "pointer_sensitivity_slider",
-                        onValueChange = { v -> viewModel.updatePointerSettings { it.copy(cursorSensitivity = v) } }
+                    SettingsBadgeHeader("Windows 10-Style Mouse, Pointer & Gestures", isAndroidNative = false)
+                    CorexMouseSettingsPanel(
+                        viewModel = viewModel,
+                        personalization = personalization
                     )
-
-                    // 2. Pointer Speed (0.5x - 2.5x)
-                    PointerSliderSetting(
-                        title = "Pointer Speed",
-                        valueLabel = String.format(Locale.US, "%.2fx", ps.pointerSpeed),
-                        value = ps.pointerSpeed,
-                        valueRange = 0.5f..2.5f,
-                        testTag = "pointer_speed_slider",
-                        onValueChange = { v -> viewModel.updatePointerSettings { it.copy(pointerSpeed = v) } }
-                    )
-
-                    // 3. Cursor Size (0.8x - 2.0x)
-                    PointerSliderSetting(
-                        title = "Cursor Size",
-                        valueLabel = "${(ps.cursorScale * 100).toInt()}%",
-                        value = ps.cursorScale,
-                        valueRange = 0.8f..2.0f,
-                        testTag = "pointer_size_slider",
-                        onValueChange = { v -> viewModel.updatePointerSettings { it.copy(cursorScale = v) } }
-                    )
-
-                    // 4. Cursor Appearance
-                    Text("Cursor Appearance", style = MaterialTheme.typography.labelLarge, color = winColors.textPrimary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CursorAppearance.entries.forEach { appearance ->
-                            val active = ps.cursorAppearance == appearance
-                            OutlinedButton(
-                                onClick = { viewModel.updatePointerSettings { it.copy(cursorAppearance = appearance) } },
-                                modifier = Modifier.testTag("cursor_appearance_${appearance.id}")
-                            ) {
-                                Text(if (active) "✓ ${appearance.label}" else appearance.label, style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                    }
-
-                    // 5. Pointer Acceleration
-                    SettingSwitchRow(
-                        label = "Pointer Acceleration (Dynamic precision & fast sweep)",
-                        checked = ps.pointerAcceleration
-                    ) { enabled ->
-                        viewModel.updatePointerSettings { it.copy(pointerAcceleration = enabled) }
-                    }
-
-                    // 6. Gesture Sensitivity
-                    PointerSliderSetting(
-                        title = "Gesture Sensitivity",
-                        valueLabel = String.format(Locale.US, "%.2fx", ps.gestureSensitivity),
-                        value = ps.gestureSensitivity,
-                        valueRange = 0.5f..2.0f,
-                        testTag = "gesture_sensitivity_slider",
-                        onValueChange = { v -> viewModel.updatePointerSettings { it.copy(gestureSensitivity = v) } }
-                    )
-
-                    // 7. Scroll Speed
-                    PointerSliderSetting(
-                        title = "Scroll Speed",
-                        valueLabel = String.format(Locale.US, "%.2fx", ps.scrollSpeed),
-                        value = ps.scrollSpeed,
-                        valueRange = 0.5f..3.0f,
-                        testTag = "scroll_speed_slider",
-                        onValueChange = { v -> viewModel.updatePointerSettings { it.copy(scrollSpeed = v) } }
-                    )
-
-                    // 8. Double-Click Speed (180ms - 500ms)
-                    PointerSliderSetting(
-                        title = "Double-Click Speed Window",
-                        valueLabel = "${ps.doubleClickSpeedMs} ms",
-                        value = ps.doubleClickSpeedMs.toFloat(),
-                        valueRange = 180f..500f,
-                        testTag = "double_click_speed_slider",
-                        onValueChange = { v -> viewModel.updatePointerSettings { it.copy(doubleClickSpeedMs = v.toLong()) } }
-                    )
-
-                    OutlinedButton(
-                        onClick = {
-                            viewModel.updatePointerSettings { PointerSettings() }
-                            viewModel.showToast("Pointer & gesture settings reset to defaults")
-                        },
-                        modifier = Modifier.testTag("pointer_reset_defaults")
-                    ) {
-                        Text("Reset Pointer Settings to Default")
-                    }
-
-                    HorizontalDivider(color = winColors.divider)
-                    SettingsBadgeHeader("Physical Mouse & Hardware Keyboard", isAndroidNative = true)
-                    Text(
-                        "Hardware Keyboard Status: " + if (hwKeyboardConnected) "Connected (Virtual keyboard auto-hidden)" else "Not detected (Virtual keyboard available)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (hwKeyboardConnected) Color(0xFF4ADE80) else winColors.textSecondary
-                    )
-                    Text(
-                        "Supported Shortcuts: Alt+Tab, Alt+F4, Win+E, Win+D, Win+R, Win+I, Win+L, Ctrl+Shift+Esc, F5, F11, Ctrl+C/V/X/A/Z/S.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = winColors.textSecondary
-                    )
-                    OutlinedButton(onClick = { viewModel.notificationManager.openAndroidSystemSetting(Settings.ACTION_BLUETOOTH_SETTINGS) }) {
-                        Text("Open Android Bluetooth Settings")
-                    }
                 }
 
                 Win10SettingsCategory.NETWORK -> {
@@ -391,6 +245,48 @@ fun SettingsApp(
                     SettingSwitchRow("Compact Taskbar", personalization.taskbarCompact) { compact ->
                         scope.launch { viewModel.themeManager.update { it.copy(taskbarCompact = compact) } }
                     }
+
+                    HorizontalDivider(color = winColors.divider)
+                    Text(
+                        "Desktop Icon Size (${(personalization.desktopIconScale * 100).toInt()}% • ${personalization.desktopIconSizePreset.label})",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = winColors.textPrimary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            DesktopIconSizePreset.SMALL,
+                            DesktopIconSizePreset.MEDIUM,
+                            DesktopIconSizePreset.LARGE
+                        ).forEach { preset ->
+                            val active = personalization.desktopIconSizePreset == preset
+                            OutlinedButton(
+                                onClick = { viewModel.setDesktopIconSize(preset) },
+                                modifier = Modifier.testTag("desktop_icon_preset_${preset.id}")
+                            ) {
+                                Text(
+                                    if (active) "✓ ${preset.label}" else preset.label,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                    }
+                    Slider(
+                        value = personalization.desktopIconScale.coerceIn(0.50f, 2.00f),
+                        onValueChange = { nextScale ->
+                            viewModel.setDesktopIconSize(DesktopIconSizePreset.CUSTOM, customScale = nextScale)
+                        },
+                        valueRange = 0.50f..2.00f,
+                        modifier = Modifier.testTag("desktop_icon_size_slider")
+                    )
+                    Text(
+                        "Range: 50% (Compact) – 100% (Default) – 200% (Extra Large). Grid spacing and labels reflow automatically.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = winColors.textSecondary
+                    )
+                    HorizontalDivider(color = winColors.divider)
 
                     Text("Accent Color", style = MaterialTheme.typography.labelLarge, color = winColors.textPrimary)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

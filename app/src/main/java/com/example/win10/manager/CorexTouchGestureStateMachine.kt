@@ -122,11 +122,18 @@ class CorexTouchGestureStateMachine(
         }
     }
 
+    fun effectiveDragHoldThresholdMs(settings: PointerSettings): Long {
+        val dragSens = settings.dragSensitivity.coerceIn(0.5f, 2.0f)
+        // Higher drag sensitivity -> shorter hold needed to grab windows/icons
+        return (dragHoldThresholdMs / dragSens).toLong().coerceIn(190L, 650L)
+    }
+
     /**
-     * Call from a scheduled hold timer after [dragHoldThresholdMs] while Finger 1 remains stationary.
+     * Call from a scheduled hold timer after [effectiveDragHoldThresholdMs] while Finger 1 remains stationary.
      */
-    fun onHoldTimeout(timeMs: Long): List<PointerGestureAction> {
-        if (phase == Phase.PRIMARY_DOWN && (timeMs - primaryDownTimeMs) >= dragHoldThresholdMs) {
+    fun onHoldTimeout(timeMs: Long, settings: PointerSettings = PointerSettings()): List<PointerGestureAction> {
+        val threshold = effectiveDragHoldThresholdMs(settings)
+        if (phase == Phase.PRIMARY_DOWN && (timeMs - primaryDownTimeMs) >= threshold) {
             phase = Phase.DRAGGING
             return listOf(PointerGestureAction.DragStart)
         }
@@ -142,8 +149,10 @@ class CorexTouchGestureStateMachine(
     ): List<PointerGestureAction> {
         val actions = mutableListOf<PointerGestureAction>()
         val gestureScale = settings.gestureSensitivity.coerceIn(0.5f, 2.0f)
-        val tapSlop = (baseTapSlopPx / gestureScale).coerceIn(5f, 22f)
+        val dragScale = settings.dragSensitivity.coerceIn(0.5f, 2.0f)
+        val tapSlop = (baseTapSlopPx / (gestureScale * dragScale).coerceIn(0.5f, 2.5f)).coerceIn(4f, 22f)
         val scrollSlop = (baseScrollSlopPx / gestureScale).coerceIn(4f, 18f)
+        val holdThreshold = effectiveDragHoldThresholdMs(settings)
 
         when (phase) {
             Phase.PRIMARY_DOWN -> {
@@ -151,7 +160,7 @@ class CorexTouchGestureStateMachine(
                 val distFromDown = hypot(x - primaryDownX, y - primaryDownY)
                 if (distFromDown >= tapSlop) {
                     // If the user already held finger down longer than threshold before dragging, enter drag mode
-                    if ((timeMs - primaryDownTimeMs) >= dragHoldThresholdMs) {
+                    if ((timeMs - primaryDownTimeMs) >= holdThreshold) {
                         phase = Phase.DRAGGING
                         actions += PointerGestureAction.DragStart
                         val (sdx, sdy) = scaleDelta(
@@ -220,8 +229,10 @@ class CorexTouchGestureStateMachine(
                         val stepDy = y - secondaryLastY
                         secondaryLastX = x
                         secondaryLastY = y
-                        val scrollAction = buildScrollAction(stepDx, stepDy, settings)
-                        if (scrollAction != null) actions += scrollAction
+                        if (settings.scrollGestureEnabled) {
+                            val scrollAction = buildScrollAction(stepDx, stepDy, settings)
+                            if (scrollAction != null) actions += scrollAction
+                        }
                     }
                 } else if (pointerId == primaryId) {
                     primaryLastX = x
@@ -236,8 +247,10 @@ class CorexTouchGestureStateMachine(
                     val stepDy = y - secondaryLastY
                     secondaryLastX = x
                     secondaryLastY = y
-                    val scrollAction = buildScrollAction(stepDx, stepDy, settings)
-                    if (scrollAction != null) actions += scrollAction
+                    if (settings.scrollGestureEnabled) {
+                        val scrollAction = buildScrollAction(stepDx, stepDy, settings)
+                        if (scrollAction != null) actions += scrollAction
+                    }
                 } else if (pointerId == primaryId) {
                     primaryLastX = x
                     primaryLastY = y
@@ -257,21 +270,28 @@ class CorexTouchGestureStateMachine(
         remainingPressedCount: Int
     ): List<PointerGestureAction> {
         val actions = mutableListOf<PointerGestureAction>()
+        val swapped = settings.leftClickBehavior == com.example.win10.model.LeftClickBehavior.SWAPPED
+        val holdThreshold = effectiveDragHoldThresholdMs(settings)
 
         when (phase) {
             Phase.PRIMARY_DOWN -> {
                 if (pointerId == primaryId) {
                     val elapsed = timeMs - primaryDownTimeMs
-                    if (elapsed < dragHoldThresholdMs) {
-                        val isDouble = lastTapCompletedMs > 0L &&
-                            (timeMs - lastTapCompletedMs) <= settings.doubleClickSpeedMs &&
-                            cursorMovedSinceLastTapPx < 24f
-                        if (isDouble) {
-                            actions += PointerGestureAction.DoubleClick
+                    if (elapsed < holdThreshold) {
+                        if (swapped) {
+                            actions += PointerGestureAction.RightClick
                             lastTapCompletedMs = 0L
                         } else {
-                            actions += PointerGestureAction.LeftClick
-                            lastTapCompletedMs = timeMs
+                            val isDouble = lastTapCompletedMs > 0L &&
+                                (timeMs - lastTapCompletedMs) <= settings.doubleClickSpeedMs &&
+                                cursorMovedSinceLastTapPx < 24f
+                            if (isDouble) {
+                                actions += PointerGestureAction.DoubleClick
+                                lastTapCompletedMs = 0L
+                            } else {
+                                actions += PointerGestureAction.LeftClick
+                                lastTapCompletedMs = timeMs
+                            }
                         }
                         cursorMovedSinceLastTapPx = 0f
                     }
@@ -298,8 +318,8 @@ class CorexTouchGestureStateMachine(
                     val dt = timeMs - secondaryDownTimeMs
                     val moved = hypot(secondaryLastX - secondaryDownX, secondaryLastY - secondaryDownY)
                     val tapSlop = (baseScrollSlopPx / settings.gestureSensitivity.coerceIn(0.5f, 2.0f)).coerceIn(5f, 20f)
-                    if (dt <= secondFingerTapMaxMs && moved < tapSlop) {
-                        actions += PointerGestureAction.RightClick
+                    if (settings.rightClickGestureEnabled && dt <= secondFingerTapMaxMs && moved < tapSlop) {
+                        actions += if (swapped) PointerGestureAction.LeftClick else PointerGestureAction.RightClick
                     }
                     secondaryId = -1L
                     phase = if (remainingPressedCount > 0) Phase.CONSUMED_WAIT_ALL_UP else Phase.IDLE
@@ -344,10 +364,11 @@ class CorexTouchGestureStateMachine(
         settings: PointerSettings
     ): PointerGestureAction.Scroll? {
         val speed = settings.scrollSpeed.coerceIn(0.5f, 3.0f)
-        // Upward finger drag (dy < 0) -> positive AXIS_VSCROLL (scroll up)
-        // Downward finger drag (dy > 0) -> negative AXIS_VSCROLL (scroll down)
-        val vSteps = (-dyPx / 18f) * speed
-        val hSteps = (dxPx / 18f) * speed
+        val dirMultiplier = if (settings.naturalScrollDirection) -1f else 1f
+        // Standard: Upward finger drag (dy < 0) -> positive AXIS_VSCROLL (scroll up)
+        // Natural: inverted direction
+        val vSteps = ((-dyPx / 18f) * speed) * dirMultiplier
+        val hSteps = if (settings.horizontalScrollEnabled) ((dxPx / 18f) * speed) * dirMultiplier else 0f
         if (kotlin.math.abs(vSteps) < 0.02f && kotlin.math.abs(hSteps) < 0.02f) return null
         return PointerGestureAction.Scroll(
             vScrollSteps = vSteps.coerceIn(-4.5f, 4.5f),

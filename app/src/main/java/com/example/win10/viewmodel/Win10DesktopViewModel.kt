@@ -20,6 +20,7 @@ import com.example.win10.manager.ThemeManager
 import com.example.win10.manager.WindowManager
 import com.example.win10.model.BookmarkEntry
 import com.example.win10.model.CalendarEventItem
+import com.example.win10.model.DesktopIconSizePreset
 import com.example.win10.model.DownloadEntry
 import com.example.win10.model.DownloadStatus
 import com.example.win10.model.HistoryEntry
@@ -130,10 +131,12 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
             startMenuManager.initialize()
             loadPersistedAppData()
             val theme = themeManager.state.value
+            desktopManager.setIconScale(theme.desktopIconScale, theme.desktopIconSizePreset)
             pointerManager.restorePersistedState(
                 enabled = theme.pointerEnabled,
                 touchPointerModeEnabled = theme.pointerSettings.touchPointerModeEnabled
             )
+            fileSystemManager.startObservingDeviceStorage()
             notificationManager.refreshTelemetry()
         }
 
@@ -144,6 +147,11 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
                 delay(5000L)
             }
         }
+    }
+
+    override fun onCleared() {
+        fileSystemManager.stopObservingDeviceStorage()
+        super.onCleared()
     }
 
     fun markBootComplete() {
@@ -370,12 +378,15 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
                     instanceFollowRedirects = true
                 }
                 val total = connection.contentLengthLong
-                val targetFile = fileSystemManager.folderFile(relPath)
-                targetFile.parentFile?.mkdirs()
+                val mime = connection.contentType?.substringBefore(';')?.takeIf { it.isNotBlank() }
+                    ?: FileSystemManager.guessMimeType(cleanName)
 
                 var downloaded = 0L
-                connection.inputStream.use { input ->
-                    FileOutputStream(targetFile).use { output ->
+                val savedMediaUri = fileSystemManager.deviceStorageProvider.saveToPublicDownloads(
+                    fileName = cleanName,
+                    mimeType = mime
+                ) { output ->
+                    connection.inputStream.use { input ->
                         val buffer = ByteArray(16 * 1024)
                         while (true) {
                             val read = input.read(buffer)
@@ -391,9 +402,43 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
                         }
                     }
                 }
+
+                val finalLocation = if (savedMediaUri.isSuccess) {
+                    savedMediaUri.getOrThrow().toString()
+                } else {
+                    // Fallback to local Downloads folder on pre-Q devices
+                    val fallbackConn = (URL(url).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 15_000
+                        readTimeout = 25_000
+                        instanceFollowRedirects = true
+                    }
+                    val targetFile = fileSystemManager.folderFile(relPath)
+                    targetFile.parentFile?.mkdirs()
+                    downloaded = 0L
+                    fallbackConn.inputStream.use { input ->
+                        FileOutputStream(targetFile).use { output ->
+                            val buffer = ByteArray(16 * 1024)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                output.write(buffer, 0, read)
+                                downloaded += read
+                                _downloads.update { list ->
+                                    list.map {
+                                        if (it.id == entryId) it.copy(bytesDownloaded = downloaded, totalBytes = total)
+                                        else it
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    relPath
+                }
+
                 _downloads.update { list ->
                     list.map {
                         if (it.id == entryId) it.copy(
+                            localPath = finalLocation,
                             bytesDownloaded = downloaded,
                             totalBytes = if (total > 0) total else downloaded,
                             status = DownloadStatus.COMPLETED
@@ -403,7 +448,7 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
                 notificationManager.pushNotification(
                     Win10AppId.DOWNLOADS_MANAGER,
                     "Download complete",
-                    "$cleanName saved to Downloads (${FileSystemManager.formatBytes(downloaded)})."
+                    "$cleanName saved to Device Downloads (${FileSystemManager.formatBytes(downloaded)})."
                 )
             } catch (e: Exception) {
                 _downloads.update { list ->
@@ -451,6 +496,39 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
                     cursorScale = updated.cursorScale,
                     pointerEnabled = if (updated.touchPointerModeEnabled) true else current.pointerEnabled,
                     pointerSettings = updated
+                )
+            }
+        }
+    }
+
+    fun restoreDefaultPointerSettings() {
+        val defaults = PointerSettings()
+        pointerManager.setTouchPointerModeEnabled(defaults.touchPointerModeEnabled)
+        viewModelScope.launch {
+            themeManager.update { current ->
+                current.copy(
+                    pointerEnabled = true,
+                    cursorScale = defaults.cursorScale,
+                    pointerSettings = defaults
+                )
+            }
+        }
+        showToast("Mouse pointer, gesture & scroll settings restored to defaults")
+    }
+
+    fun setDesktopIconSize(preset: DesktopIconSizePreset, customScale: Float? = null) {
+        val targetScale = (customScale ?: preset.scale).coerceIn(0.50f, 2.00f)
+        val effectivePreset = if (customScale != null) {
+            ThemeManager.inferDesktopIconPreset(targetScale)
+        } else {
+            preset
+        }
+        desktopManager.setIconScale(targetScale, effectivePreset)
+        viewModelScope.launch {
+            themeManager.update { current ->
+                current.copy(
+                    desktopIconScale = targetScale,
+                    desktopIconSizePreset = effectivePreset
                 )
             }
         }

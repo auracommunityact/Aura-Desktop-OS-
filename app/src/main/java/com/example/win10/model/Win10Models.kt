@@ -119,6 +119,52 @@ enum class CursorAppearance(val id: String, val label: String) {
     ELECTRIC_CYAN("electric_cyan", "Electric Cyan")
 }
 
+enum class DesktopIconSizePreset(val id: String, val label: String, val scale: Float) {
+    SMALL("small", "Small Icons", 0.75f),
+    MEDIUM("medium", "Medium Icons", 1.00f),
+    LARGE("large", "Large Icons", 1.40f),
+    CUSTOM("custom", "Custom Size", 1.00f)
+}
+
+enum class PointerShapeOption(
+    val id: String,
+    val label: String,
+    val description: String,
+    val isPrimarySelectable: Boolean = true
+) {
+    CLASSIC_ARROW("classic_arrow", "Classic Arrow", "Standard desktop arrow"),
+    WINDOWS_ARROW("windows_arrow", "Windows Style Arrow", "Windows 10-inspired arrow"),
+    LARGE_ARROW("large_arrow", "Large Arrow", "Enlarged arrow"),
+    BLACK_ARROW("black_arrow", "Black Arrow", "Solid black pointer"),
+    WHITE_ARROW("white_arrow", "White Arrow", "White pointer with dark outline"),
+    INVERTED_POINTER("inverted_pointer", "Inverted Pointer", "High-contrast inverted appearance"),
+    PRECISION_CROSSHAIR("precision_crosshair", "Precision Crosshair", "Cross-shaped precision cursor"),
+    TEXT_IBEAM("text_ibeam", "Text I-Beam", "Text selection cursor"),
+    HAND("hand", "Hand Pointer", "For clickable links and buttons"),
+    MOVE("move", "Move Cursor", "For dragging windows and objects"),
+    RESIZE_EW("resize_ew", "Horizontal Resize", "For horizontal resizing"),
+    RESIZE_NS("resize_ns", "Vertical Resize", "For vertical resizing"),
+    RESIZE_DIAGONAL("resize_diagonal", "Diagonal Resize", "For diagonal resizing"),
+    BUSY("busy", "Busy Cursor", "For loading operations")
+}
+
+enum class PointerColorPreset(val id: String, val label: String, val argb: Long) {
+    WHITE("white", "White", 0xFFFFFFFF),
+    BLACK("black", "Black", 0xFF10131C),
+    BLUE("blue", "Blue", 0xFF3478F6),
+    CYAN("cyan", "Cyan", 0xFF00D9FF),
+    YELLOW("yellow", "Yellow", 0xFFFFD60A),
+    CUSTOM("custom", "Custom", 0xFFFF4D8D);
+
+    fun toColor(customArgb: Long = argb): Color =
+        Color(if (this == CUSTOM) customArgb else argb)
+}
+
+enum class LeftClickBehavior(val id: String, val label: String) {
+    STANDARD("standard", "Standard (Tap = Left-click)"),
+    SWAPPED("swapped", "Left-Handed (Swap Left & Right)")
+}
+
 enum class ExplorerViewMode(val label: String) {
     LARGE_ICONS("Large icons"),
     SMALL_ICONS("Small icons"),
@@ -147,13 +193,25 @@ enum class WallpaperFitMode(val id: String, val label: String) {
 }
 
 data class PointerSettings(
+    val pointerSizePercent: Int = 50,
+    val pointerShape: PointerShapeOption = PointerShapeOption.WINDOWS_ARROW,
+    val pointerColorPreset: PointerColorPreset = PointerColorPreset.WHITE,
+    val customPointerColorArgb: Long = 0xFFFF4D8D,
+    val pointerOutlineEnabled: Boolean = true,
+    val pointerShadowEnabled: Boolean = true,
     val cursorSensitivity: Float = 1.0f,
     val pointerSpeed: Float = 1.0f,
     val cursorScale: Float = 1.0f,
     val cursorAppearance: CursorAppearance = CursorAppearance.CLASSIC_WHITE,
     val pointerAcceleration: Boolean = true,
+    val leftClickBehavior: LeftClickBehavior = LeftClickBehavior.STANDARD,
+    val rightClickGestureEnabled: Boolean = true,
+    val scrollGestureEnabled: Boolean = true,
     val gestureSensitivity: Float = 1.0f,
+    val dragSensitivity: Float = 1.0f,
     val scrollSpeed: Float = 1.0f,
+    val horizontalScrollEnabled: Boolean = true,
+    val naturalScrollDirection: Boolean = false,
     val doubleClickSpeedMs: Long = 320L,
     val touchPointerModeEnabled: Boolean = true
 )
@@ -165,6 +223,8 @@ data class PersonalizationState(
     val customWallpaperUri: String? = null,
     val wallpaperFitMode: WallpaperFitMode = WallpaperFitMode.FILL,
     val showDesktopIcons: Boolean = true,
+    val desktopIconScale: Float = 1.0f,
+    val desktopIconSizePreset: DesktopIconSizePreset = DesktopIconSizePreset.MEDIUM,
     val taskbarSearchMode: TaskbarSearchMode = TaskbarSearchMode.BOX,
     val taskbarCompact: Boolean = false,
     val cursorScale: Float = 1.0f,
@@ -184,6 +244,7 @@ enum class CursorShape {
     RESIZE_NESW,
     RESIZE_EW,
     RESIZE_NS,
+    CROSSHAIR,
     LOADING
 }
 
@@ -229,8 +290,18 @@ data class SystemNotification(
 )
 
 enum class FileSourceKind {
-    VIRTUAL_LOCAL,
-    ANDROID_SAF
+    ANDROID_SAF,
+    MEDIA_STORE,
+    VIRTUAL_LOCAL
+}
+
+enum class DeviceFileCategory(val label: String, val androidFolderHint: String) {
+    PICTURES("Pictures", "Pictures"),
+    VIDEOS("Videos", "Movies"),
+    MUSIC("Music", "Music"),
+    DOCUMENTS("Documents", "Documents"),
+    DOWNLOADS("Downloads", "Download"),
+    APKS_AND_ARCHIVES("APKs & Archives", "Download")
 }
 
 data class FileEntry(
@@ -242,7 +313,8 @@ data class FileEntry(
     val sizeBytes: Long,
     val lastModifiedMs: Long,
     val mimeType: String,
-    val sourceKind: FileSourceKind
+    val sourceKind: FileSourceKind,
+    val relativeLocation: String = ""
 )
 
 data class RecycleBinItem(
