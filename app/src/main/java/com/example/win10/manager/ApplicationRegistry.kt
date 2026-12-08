@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -39,39 +40,55 @@ object ApplicationRegistry {
     val allApps: List<RegisteredApp> = listOf(
         RegisteredApp(
             appId = Win10AppId.FILE_EXPLORER,
-            displayName = "File Explorer",
-            description = "Browse virtual workspace folders and authorized Android storage",
+            displayName = "COREX File Explorer",
+            description = "Browse local workspace, Android Internal Storage, SD card, and SAF folders",
             category = "System",
             icon = Icons.Filled.Folder,
             tileColor = Color(0xFFD9A326),
-            defaultWidthDp = 720f,
-            defaultHeightDp = 460f,
+            defaultWidthDp = 740f,
+            defaultHeightDp = 470f,
+            allowMultipleInstances = true,
             isDesktopDefault = true,
             isStartTileDefault = true,
             isTaskbarPinnedDefault = true
         ),
         RegisteredApp(
             appId = Win10AppId.VEYRA_BROWSER,
-            displayName = "Veyra Browser",
-            description = "Full desktop web browser with tabs, private mode, bookmarks, and downloads",
+            displayName = "COREX Browser",
+            description = "Desktop Mozilla GeckoView web browser with tabs, private mode, bookmarks, and downloads",
             category = "Internet",
             icon = Icons.Filled.Public,
-            tileColor = Color(0xFF0078D7),
-            defaultWidthDp = 780f,
-            defaultHeightDp = 490f,
+            tileColor = Color(0xFF3478F6),
+            defaultWidthDp = 800f,
+            defaultHeightDp = 500f,
+            allowMultipleInstances = true,
+            isDesktopDefault = true,
+            isStartTileDefault = true,
+            isTaskbarPinnedDefault = true
+        ),
+        RegisteredApp(
+            appId = Win10AppId.TERMINAL,
+            displayName = "COREX Terminal",
+            description = "Interactive COREX workspace command shell with local file and system utilities",
+            category = "System",
+            icon = Icons.Filled.Terminal,
+            tileColor = Color(0xFF10131C),
+            defaultWidthDp = 640f,
+            defaultHeightDp = 420f,
+            allowMultipleInstances = true,
             isDesktopDefault = true,
             isStartTileDefault = true,
             isTaskbarPinnedDefault = true
         ),
         RegisteredApp(
             appId = Win10AppId.SETTINGS,
-            displayName = "Settings",
-            description = "Windows 10-style System, Personalization, Accounts, and Android settings",
+            displayName = "COREX Settings",
+            description = "Desktop Personalization, Pointer Sensitivity, Accounts, Display, and About COREX",
             category = "System",
             icon = Icons.Filled.Settings,
-            tileColor = Color(0xFF0063B1),
-            defaultWidthDp = 720f,
-            defaultHeightDp = 470f,
+            tileColor = Color(0xFF2563EB),
+            defaultWidthDp = 740f,
+            defaultHeightDp = 480f,
             allowMultipleInstances = false,
             isDesktopDefault = true,
             isStartTileDefault = true,
@@ -79,7 +96,7 @@ object ApplicationRegistry {
         ),
         RegisteredApp(
             appId = Win10AppId.NOTEPAD,
-            displayName = "Notepad",
+            displayName = "COREX Notepad",
             description = "Classic plain text editor with file open/save and word wrap",
             category = "Accessories",
             icon = Icons.Filled.Description,
@@ -92,18 +109,18 @@ object ApplicationRegistry {
         ),
         RegisteredApp(
             appId = Win10AppId.CALCULATOR,
-            displayName = "Calculator",
+            displayName = "COREX Calculator",
             description = "Standard and Scientific calculator with calculation history",
             category = "Accessories",
             icon = Icons.Filled.Calculate,
-            tileColor = Color(0xFF2D7D9A),
+            tileColor = Color(0xFF0099BC),
             defaultWidthDp = 360f,
             defaultHeightDp = 470f,
             isStartTileDefault = true
         ),
         RegisteredApp(
             appId = Win10AppId.PAINT,
-            displayName = "Paint",
+            displayName = "Paint Studio",
             description = "Canvas drawing studio with brushes, shapes, colors, and PNG export",
             category = "Graphics",
             icon = Icons.Filled.Brush,
@@ -125,7 +142,7 @@ object ApplicationRegistry {
         ),
         RegisteredApp(
             appId = Win10AppId.MEDIA_PLAYER,
-            displayName = "Media Player",
+            displayName = "COREX Media Player",
             description = "Play local audio and video files with transport and volume controls",
             category = "Media",
             icon = Icons.Filled.PlayCircle,
@@ -149,14 +166,14 @@ object ApplicationRegistry {
             description = "Monthly planner with saved local appointments and reminders",
             category = "Productivity",
             icon = Icons.Filled.CalendarMonth,
-            tileColor = Color(0xFF0078D7),
+            tileColor = Color(0xFF3478F6),
             defaultWidthDp = 640f,
             defaultHeightDp = 450f,
             isStartTileDefault = true
         ),
         RegisteredApp(
             appId = Win10AppId.TASK_MANAGER,
-            displayName = "Task Manager",
+            displayName = "COREX Task Manager",
             description = "Monitor running desktop windows, Android memory, and storage metrics",
             category = "System",
             icon = Icons.Filled.Memory,
@@ -168,11 +185,11 @@ object ApplicationRegistry {
         ),
         RegisteredApp(
             appId = Win10AppId.CONTROL_PANEL,
-            displayName = "Control Panel",
-            description = "Classic categorized control panel for simulated & Android settings",
+            displayName = "COREX Control Center",
+            description = "Categorized desktop & Android system settings hub",
             category = "System",
             icon = Icons.Filled.Tune,
-            tileColor = Color(0xFF005A9E),
+            tileColor = Color(0xFF1E40AF),
             defaultWidthDp = 660f,
             defaultHeightDp = 440f,
             allowMultipleInstances = false
@@ -202,12 +219,12 @@ object ApplicationRegistry {
         RegisteredApp(
             appId = Win10AppId.DOWNLOADS_MANAGER,
             displayName = "Downloads Manager",
-            description = "Track Veyra Browser downloads, progress, and open saved files",
+            description = "Track COREX Browser downloads, progress, open files, and install APKs",
             category = "Internet",
             icon = Icons.Filled.Download,
             tileColor = Color(0xFF10893E),
-            defaultWidthDp = 600f,
-            defaultHeightDp = 400f,
+            defaultWidthDp = 620f,
+            defaultHeightDp = 410f,
             allowMultipleInstances = false
         )
     )

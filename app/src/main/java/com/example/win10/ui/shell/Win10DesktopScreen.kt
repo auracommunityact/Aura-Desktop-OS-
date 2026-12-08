@@ -2,12 +2,14 @@ package com.example.win10.ui.shell
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import android.os.SystemClock
 import android.provider.Settings
+import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -23,7 +25,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,9 +41,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -53,12 +56,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +73,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.win10.manager.CorexHardwareKeyBus
+import com.example.win10.manager.CorexKeyboardShortcuts
+import com.example.win10.manager.CorexShortcutAction
+import com.example.win10.manager.CorexTouchGestureStateMachine
+import com.example.win10.manager.PointerGestureAction
 import com.example.win10.model.ActiveFlyout
 import com.example.win10.model.DesktopSessionPhase
 import com.example.win10.model.FileEntry
@@ -77,6 +89,8 @@ import com.example.win10.ui.apps.CalculatorApp
 import com.example.win10.ui.apps.CalendarApp
 import com.example.win10.ui.apps.ClockApp
 import com.example.win10.ui.apps.ControlPanelApp
+import com.example.win10.ui.apps.CorexBrowserApp
+import com.example.win10.ui.apps.CorexTerminalApp
 import com.example.win10.ui.apps.DownloadsManagerApp
 import com.example.win10.ui.apps.FileExplorerApp
 import com.example.win10.ui.apps.MediaPlayerApp
@@ -87,9 +101,9 @@ import com.example.win10.ui.apps.RecycleBinApp
 import com.example.win10.ui.apps.SettingsApp
 import com.example.win10.ui.apps.TaskManagerApp
 import com.example.win10.ui.apps.TextEditorApp
-import com.example.win10.ui.apps.VeyraBrowserApp
 import com.example.win10.ui.apps.Win10SettingsCategory
 import com.example.win10.viewmodel.Win10DesktopViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -101,13 +115,14 @@ fun Win10SimulatorRoot(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val configuration = LocalConfiguration.current
     val scope = rememberCoroutineScope()
 
     val accountState by viewModel.accountManager.state.collectAsState()
     val personalization by viewModel.themeManager.state.collectAsState()
     val telemetry by viewModel.notificationManager.telemetry.collectAsState()
     val keyboardState by viewModel.keyboardManager.state.collectAsState()
-    val pointerState by viewModel.pointerManager.state.collectAsState()
+    val bootCompleted by viewModel.bootCompleted.collectAsState()
 
     // Apply requested screen orientation preference
     LaunchedEffect(personalization.orientationPref) {
@@ -115,6 +130,14 @@ fun Win10SimulatorRoot(
             ScreenOrientationPref.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             ScreenOrientationPref.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
             ScreenOrientationPref.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    // Auto-hide virtual keyboard when a physical hardware keyboard is connected
+    val hwKeyboardConnected = CorexKeyboardShortcuts.isHardwareKeyboardConnected(configuration)
+    LaunchedEffect(hwKeyboardConnected) {
+        if (hwKeyboardConnected) {
+            viewModel.keyboardManager.hide()
         }
     }
 
@@ -127,17 +150,11 @@ fun Win10SimulatorRoot(
     }
 
     Win10DesktopTheme(personalization = personalization) {
-        if (!accountState.isLoaded) {
-            Box(
-                modifier = Modifier.fillMaxSize().background(Color(0xFF005A9E)),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Win10StartLogoIcon(tint = Color.White, size = 56.dp)
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text("Starting Aura Desktop OS...", color = Color.White, style = MaterialTheme.typography.titleMedium)
-                }
-            }
+        if (!bootCompleted || !accountState.isLoaded) {
+            CorexBootSplashScreen(
+                isDataReady = accountState.isLoaded,
+                onBootComplete = { viewModel.markBootComplete() }
+            )
             return@Win10DesktopTheme
         }
 
@@ -196,7 +213,7 @@ fun Win10SimulatorRoot(
                 }
             }
 
-            // Virtual keyboard works across OOBE, Login, AND Desktop apps
+            // Virtual keyboard lives ABOVE the desktop touch-pointer layer so typing stays instant when explicitly opened
             Win10VirtualKeyboardOverlay(
                 state = keyboardState,
                 keyboardManager = viewModel.keyboardManager,
@@ -220,6 +237,7 @@ private fun Win10ActiveDesktopShell(
     val winColors = LocalWin10Colors.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val targetView = LocalView.current
 
     val accountState by viewModel.accountManager.state.collectAsState()
     val personalization by viewModel.themeManager.state.collectAsState()
@@ -239,6 +257,9 @@ private fun Win10ActiveDesktopShell(
     val telemetry by viewModel.notificationManager.telemetry.collectAsState()
     val keyboardState by viewModel.keyboardManager.state.collectAsState()
     val statusToast by viewModel.statusToast.collectAsState()
+    val altTabVisible by viewModel.altTabVisible.collectAsState()
+    val altTabSelectedIndex by viewModel.altTabSelectedIndex.collectAsState()
+    val runDialogVisible by viewModel.runDialogVisible.collectAsState()
 
     var pendingImportDest by remember { mutableStateOf("Documents") }
     var searchMatchingFiles by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
@@ -269,6 +290,55 @@ private fun Win10ActiveDesktopShell(
         }
     }
 
+    // Listen to physical hardware keyboard global desktop shortcuts
+    LaunchedEffect(Unit) {
+        CorexHardwareKeyBus.events.collect { signal ->
+            if (signal.action == KeyEvent.ACTION_UP &&
+                (signal.keyCode == KeyEvent.KEYCODE_ALT_LEFT || signal.keyCode == KeyEvent.KEYCODE_ALT_RIGHT)
+            ) {
+                viewModel.commitAltTabSelection()
+                return@collect
+            }
+            if (signal.action != KeyEvent.ACTION_DOWN) return@collect
+
+            val action = CorexKeyboardShortcuts.resolveAction(
+                keyCode = signal.keyCode,
+                isCtrl = signal.isCtrl,
+                isAlt = signal.isAlt,
+                isShift = signal.isShift,
+                isMeta = signal.isMeta
+            ) ?: return@collect
+
+            when (action) {
+                CorexShortcutAction.ALT_TAB_NEXT -> viewModel.triggerAltTab(reverse = false)
+                CorexShortcutAction.ALT_TAB_PREV -> viewModel.triggerAltTab(reverse = true)
+                CorexShortcutAction.CLOSE_ACTIVE_WINDOW -> {
+                    viewModel.windowManager.activeWindowId.value?.let { viewModel.windowManager.closeWindow(it) }
+                }
+                CorexShortcutAction.OPEN_FILE_EXPLORER -> viewModel.launchApp(Win10AppId.FILE_EXPLORER)
+                CorexShortcutAction.TOGGLE_SHOW_DESKTOP -> {
+                    viewModel.taskbarManager.closeFlyouts()
+                    viewModel.windowManager.toggleShowDesktop()
+                }
+                CorexShortcutAction.OPEN_RUN_DIALOG -> viewModel.openRunDialog()
+                CorexShortcutAction.LOCK_SESSION -> viewModel.lockSession()
+                CorexShortcutAction.OPEN_SETTINGS -> viewModel.launchApp(Win10AppId.SETTINGS)
+                CorexShortcutAction.OPEN_TASK_MANAGER -> viewModel.launchApp(Win10AppId.TASK_MANAGER)
+                CorexShortcutAction.TOGGLE_START_MENU -> viewModel.taskbarManager.toggleFlyout(ActiveFlyout.START_MENU)
+                CorexShortcutAction.REFRESH_DESKTOP -> viewModel.desktopManager.triggerRefresh()
+                CorexShortcutAction.TOGGLE_MAXIMIZE_ACTIVE -> {
+                    viewModel.windowManager.activeWindowId.value?.let { viewModel.windowManager.toggleMaximize(it) }
+                }
+                CorexShortcutAction.DISMISS_OVERLAYS -> {
+                    viewModel.dismissAltTab()
+                    viewModel.closeRunDialog()
+                    viewModel.desktopManager.dismissContextMenu()
+                    viewModel.taskbarManager.closeFlyouts()
+                }
+            }
+        }
+    }
+
     LaunchedEffect(refreshTick) {
         if (refreshTick > 0) {
             desktopFlash = true
@@ -285,8 +355,16 @@ private fun Win10ActiveDesktopShell(
         }
     }
 
-    BackHandler(enabled = activeFlyout != ActiveFlyout.NONE || contextMenu.visible || keyboardState.isVisible) {
+    BackHandler(
+        enabled = activeFlyout != ActiveFlyout.NONE ||
+            contextMenu.visible ||
+            keyboardState.isVisible ||
+            altTabVisible ||
+            runDialogVisible
+    ) {
         when {
+            altTabVisible -> viewModel.dismissAltTab()
+            runDialogVisible -> viewModel.closeRunDialog()
             keyboardState.isVisible -> viewModel.keyboardManager.hide()
             contextMenu.visible -> viewModel.desktopManager.dismissContextMenu()
             activeFlyout != ActiveFlyout.NONE -> viewModel.taskbarManager.closeFlyouts()
@@ -294,6 +372,14 @@ private fun Win10ActiveDesktopShell(
     }
 
     var desktopOriginInView by remember { mutableStateOf(Offset.Zero) }
+    val latestOrigin by rememberUpdatedState(desktopOriginInView)
+    val latestPointerSettings by rememberUpdatedState(personalization.pointerSettings)
+    val latestIcons by rememberUpdatedState(desktopIcons)
+    val latestIconScale by rememberUpdatedState(iconScale)
+
+    val gestureMachine = remember { CorexTouchGestureStateMachine() }
+    var dragDownTimeMs by remember { mutableLongStateOf(0L) }
+    var holdTimerJob by remember { mutableStateOf<Job?>(null) }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -301,8 +387,8 @@ private fun Win10ActiveDesktopShell(
             .onGloballyPositioned { coords ->
                 desktopOriginInView = coords.positionInRoot()
             }
+            // Physical Bluetooth / USB OTG mouse tracking (passes all mouse events through natively)
             .pointerInput(Unit) {
-                // Track real physical Bluetooth / USB OTG mouse movement & secondary button automatically
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -327,6 +413,9 @@ private fun Win10ActiveDesktopShell(
     ) {
         val fullWidthPx = with(density) { maxWidth.toPx() }
         val fullHeightPx = with(density) { maxHeight.toPx() }
+        val latestWidthPx by rememberUpdatedState(fullWidthPx)
+        val latestHeightPx by rememberUpdatedState(fullHeightPx)
+
         val taskbarHeightDp = if (personalization.taskbarCompact) 40f else 46f
         val workspaceWidthDp = maxWidth.value
         val workspaceHeightDp = (maxHeight.value - taskbarHeightDp).coerceAtLeast(240f)
@@ -335,18 +424,190 @@ private fun Win10ActiveDesktopShell(
             viewModel.updateWorkspaceSize(workspaceWidthDp, workspaceHeightDp)
         }
 
-        // Simulated Desktop + Taskbar layer — shielded from finger touches when PC Mouse-Only Mode is ON
+        fun executeGestureActions(actions: List<PointerGestureAction>) {
+            actions.forEach { action ->
+                when (action) {
+                    is PointerGestureAction.MoveCursor -> {
+                        val (nx, ny) = viewModel.pointerManager.moveByRawDelta(
+                            dxPx = action.dxPx,
+                            dyPx = action.dyPx,
+                            maxWidthPx = latestWidthPx,
+                            maxHeightPx = latestHeightPx
+                        )
+                        dispatchMouseHoverMove(targetView, latestOrigin.x + nx, latestOrigin.y + ny)
+                    }
+
+                    PointerGestureAction.LeftClick, PointerGestureAction.DoubleClick -> {
+                        val st = viewModel.pointerManager.state.value
+                        val vx = latestOrigin.x + st.xPx
+                        val vy = latestOrigin.y + st.yPx
+                        viewModel.pointerManager.setPressed(true)
+                        viewModel.pointerManager.emitClickPulse(isRightClick = false)
+                        dispatchMouseClick(targetView, vx, vy) {
+                            viewModel.pointerManager.setPressed(false)
+                        }
+                    }
+
+                    PointerGestureAction.RightClick -> {
+                        val st = viewModel.pointerManager.state.value
+                        val vx = latestOrigin.x + st.xPx
+                        val vy = latestOrigin.y + st.yPx
+                        viewModel.pointerManager.emitClickPulse(isRightClick = true)
+                        dispatchMouseSecondaryClick(targetView, vx, vy)
+                        // Also open desktop context menu when right-clicking desktop area directly
+                        val openWindows = viewModel.windowManager.windows.value.filter { !it.isMinimized }
+                        val xDp = with(density) { st.xPx.toDp().value }
+                        val yDp = with(density) { st.yPx.toDp().value }
+                        val insideAnyWindow = openWindows.any { win ->
+                            val b = com.example.win10.manager.WindowManager.resolveEffectiveBounds(win, workspaceWidthDp, workspaceHeightDp)
+                            xDp in b.xDp..(b.xDp + b.widthDp) && yDp in b.yDp..(b.yDp + b.heightDp)
+                        }
+                        if (!insideAnyWindow && yDp < workspaceHeightDp) {
+                            viewModel.taskbarManager.closeFlyouts()
+                            val hitIcon = latestIcons.firstOrNull { icon ->
+                                val cellW = 86f * latestIconScale
+                                val cellH = 88f * latestIconScale
+                                val bx = 10f + icon.col * cellW
+                                val by = 12f + icon.row * cellH
+                                xDp in bx..(bx + cellW) && yDp in by..(by + cellH)
+                            }
+                            if (hitIcon != null) viewModel.desktopManager.selectIcon(hitIcon.id)
+                            viewModel.desktopManager.showContextMenu(xDp, yDp, hitIcon?.id)
+                        }
+                    }
+
+                    is PointerGestureAction.Scroll -> {
+                        val st = viewModel.pointerManager.state.value
+                        dispatchMouseScroll(
+                            targetView = targetView,
+                            x = latestOrigin.x + st.xPx,
+                            y = latestOrigin.y + st.yPx,
+                            vScrollDelta = action.vScrollSteps,
+                            hScrollDelta = action.hScrollSteps
+                        )
+                    }
+
+                    PointerGestureAction.DragStart -> {
+                        val st = viewModel.pointerManager.state.value
+                        viewModel.pointerManager.setDragging(true)
+                        dragDownTimeMs = SystemClock.uptimeMillis()
+                        dispatchMouseMotionEvent(
+                            targetView = targetView,
+                            downTime = dragDownTimeMs,
+                            action = MotionEvent.ACTION_DOWN,
+                            x = latestOrigin.x + st.xPx,
+                            y = latestOrigin.y + st.yPx,
+                            buttonState = MotionEvent.BUTTON_PRIMARY
+                        )
+                    }
+
+                    is PointerGestureAction.DragMove -> {
+                        val (nx, ny) = viewModel.pointerManager.moveByRawDelta(
+                            dxPx = action.dxPx,
+                            dyPx = action.dyPx,
+                            maxWidthPx = latestWidthPx,
+                            maxHeightPx = latestHeightPx
+                        )
+                        if (dragDownTimeMs > 0L) {
+                            dispatchMouseMotionEvent(
+                                targetView = targetView,
+                                downTime = dragDownTimeMs,
+                                action = MotionEvent.ACTION_MOVE,
+                                x = latestOrigin.x + nx,
+                                y = latestOrigin.y + ny,
+                                buttonState = MotionEvent.BUTTON_PRIMARY
+                            )
+                        }
+                    }
+
+                    PointerGestureAction.DragEnd -> {
+                        val st = viewModel.pointerManager.state.value
+                        if (dragDownTimeMs > 0L) {
+                            dispatchMouseMotionEvent(
+                                targetView = targetView,
+                                downTime = dragDownTimeMs,
+                                action = MotionEvent.ACTION_UP,
+                                x = latestOrigin.x + st.xPx,
+                                y = latestOrigin.y + st.yPx,
+                                buttonState = 0
+                            )
+                            dragDownTimeMs = 0L
+                        }
+                        viewModel.pointerManager.setDragging(false)
+                    }
+                }
+            }
+        }
+
+        // Simulated Desktop + Taskbar layer with Direct-Touch Desktop Arrow Cursor Gesture Interceptor
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(pointerState.mouseOnlyMode) {
-                    if (!pointerState.mouseOnlyMode) return@pointerInput
+                .pointerInput(pointerState.touchPointerModeEnabled) {
+                    if (!pointerState.touchPointerModeEnabled) {
+                        holdTimerJob?.cancel()
+                        gestureMachine.reset()
+                        return@pointerInput
+                    }
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
-                            event.changes.forEach { change ->
-                                if (change.type == PointerType.Touch) {
-                                    change.consume()
+                            val touchChanges = event.changes.filter { it.type == PointerType.Touch }
+                            if (touchChanges.isEmpty()) continue
+
+                            // Consume raw finger touches so they ONLY drive the real arrow cursor,
+                            // while synthetic & physical PointerType.Mouse events flow straight into UI!
+                            val nowMs = SystemClock.uptimeMillis()
+                            val settings = latestPointerSettings
+                            val remainingPressed = touchChanges.count { it.pressed }
+
+                            touchChanges.forEach { change ->
+                                change.consume()
+                                when {
+                                    change.changedToDownIgnoreConsumed() -> {
+                                        val actions = gestureMachine.onPointerDown(
+                                            pointerId = change.id.value,
+                                            x = change.position.x,
+                                            y = change.position.y,
+                                            timeMs = nowMs
+                                        )
+                                        executeGestureActions(actions)
+                                        if (gestureMachine.isPrimaryWaitingForHold) {
+                                            holdTimerJob?.cancel()
+                                            holdTimerJob = scope.launch {
+                                                delay(390L)
+                                                val holdActions = gestureMachine.onHoldTimeout(SystemClock.uptimeMillis())
+                                                if (holdActions.isNotEmpty()) {
+                                                    executeGestureActions(holdActions)
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    change.changedToUpIgnoreConsumed() -> {
+                                        holdTimerJob?.cancel()
+                                        val actions = gestureMachine.onPointerUp(
+                                            pointerId = change.id.value,
+                                            timeMs = nowMs,
+                                            settings = settings,
+                                            remainingPressedCount = remainingPressed
+                                        )
+                                        executeGestureActions(actions)
+                                    }
+
+                                    change.pressed -> {
+                                        val actions = gestureMachine.onPointerMove(
+                                            pointerId = change.id.value,
+                                            x = change.position.x,
+                                            y = change.position.y,
+                                            timeMs = nowMs,
+                                            settings = settings
+                                        )
+                                        if (!gestureMachine.isPrimaryWaitingForHold) {
+                                            holdTimerJob?.cancel()
+                                        }
+                                        executeGestureActions(actions)
+                                    }
                                 }
                             }
                         }
@@ -395,7 +656,7 @@ private fun Win10ActiveDesktopShell(
             ) {
                 Win10WallpaperBackground(personalization = personalization)
 
-                // Desktop Icons Layer (selectable + draggable + double-tap or tap-selected to launch)
+                // Desktop Icons Layer
                 if (personalization.showDesktopIcons) {
                     val cellW = 86f * iconScale
                     val cellH = 88f * iconScale
@@ -471,7 +732,7 @@ private fun Win10ActiveDesktopShell(
                     }
                 }
 
-                // Multi-Window Layer — every running window retains independent state via key(win.id)
+                // Multi-Window Layer — independent state per window via key(win.id)
                 windows.sortedBy { it.zIndex }.forEach { win ->
                     key(win.id) {
                         val isActive = win.id == activeWindowId && !win.isMinimized
@@ -506,10 +767,15 @@ private fun Win10ActiveDesktopShell(
                                         importFileLauncher.launch(arrayOf("*/*"))
                                     }
                                 )
-                                Win10AppId.VEYRA_BROWSER -> VeyraBrowserApp(
+                                Win10AppId.VEYRA_BROWSER -> CorexBrowserApp(
                                     viewModel = viewModel,
                                     isWindowActive = isActive,
-                                    initialUrl = win.launchArg
+                                    initialUrl = win.launchArg,
+                                    onToggleWindowFullscreen = { viewModel.windowManager.toggleMaximize(win.id) }
+                                )
+                                Win10AppId.TERMINAL -> CorexTerminalApp(
+                                    viewModel = viewModel,
+                                    isWindowActive = isActive
                                 )
                                 Win10AppId.SETTINGS -> SettingsApp(
                                     viewModel = viewModel,
@@ -559,15 +825,15 @@ private fun Win10ActiveDesktopShell(
 
                 // Desktop Right-Click Context Menu
                 if (contextMenu.visible) {
-                    val menuX = contextMenu.xDp.coerceIn(8f, (workspaceWidthDp - 210f).coerceAtLeast(8f))
-                    val menuY = contextMenu.yDp.coerceIn(8f, (workspaceHeightDp - 240f).coerceAtLeast(8f))
+                    val menuX = contextMenu.xDp.coerceIn(8f, (workspaceWidthDp - 220f).coerceAtLeast(8f))
+                    val menuY = contextMenu.yDp.coerceIn(8f, (workspaceHeightDp - 290f).coerceAtLeast(8f))
                     val targetIcon = desktopIcons.firstOrNull { it.id == contextMenu.targetIconId }
 
                     Column(
                         modifier = Modifier
                             .zIndex(7000f)
                             .offset { IntOffset(with(density) { menuX.dp.toPx().roundToInt() }, with(density) { menuY.dp.toPx().roundToInt() }) }
-                            .width(206.dp)
+                            .width(218.dp)
                             .background(winColors.flyoutBg)
                             .border(1.dp, winColors.divider)
                             .padding(vertical = 4.dp)
@@ -586,20 +852,28 @@ private fun Win10ActiveDesktopShell(
                             }
                             HorizontalDivider(color = winColors.divider, modifier = Modifier.padding(vertical = 3.dp))
                         }
-                        ContextMenuAction("Refresh Desktop") { viewModel.desktopManager.triggerRefresh() }
+                        ContextMenuAction("Refresh Desktop (F5)") { viewModel.desktopManager.triggerRefresh() }
                         ContextMenuAction("Sort Icons by Name") {
                             viewModel.desktopManager.sortIconsByName()
                             viewModel.desktopManager.dismissContextMenu()
                         }
-                        ContextMenuAction("New Text Document (Notepad)") {
-                            viewModel.desktopManager.dismissContextMenu()
-                            viewModel.launchApp(Win10AppId.NOTEPAD)
-                        }
-                        ContextMenuAction("Open File Explorer") {
+                        ContextMenuAction("Open COREX File Explorer") {
                             viewModel.desktopManager.dismissContextMenu()
                             viewModel.launchApp(Win10AppId.FILE_EXPLORER)
                         }
+                        ContextMenuAction("Open COREX Terminal") {
+                            viewModel.desktopManager.dismissContextMenu()
+                            viewModel.launchApp(Win10AppId.TERMINAL)
+                        }
+                        ContextMenuAction("Run Command... (Win+R)") {
+                            viewModel.desktopManager.dismissContextMenu()
+                            viewModel.openRunDialog()
+                        }
                         HorizontalDivider(color = winColors.divider, modifier = Modifier.padding(vertical = 3.dp))
+                        ContextMenuAction("Mouse & Pointer Settings") {
+                            viewModel.desktopManager.dismissContextMenu()
+                            viewModel.launchApp(Win10AppId.SETTINGS, launchArg = Win10SettingsCategory.DEVICES.name)
+                        }
                         ContextMenuAction("Display Settings") {
                             viewModel.desktopManager.dismissContextMenu()
                             viewModel.launchApp(Win10AppId.SETTINGS, launchArg = Win10SettingsCategory.SYSTEM.name)
@@ -629,7 +903,39 @@ private fun Win10ActiveDesktopShell(
                     )
                 }
 
-                // Windows 10 Start Menu (animated slide up from bottom-left)
+                // Windows 10-style Alt+Tab Window Switcher Overlay
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = altTabVisible,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.fillMaxSize().zIndex(7800f)
+                ) {
+                    CorexAltTabSwitcherOverlay(
+                        windows = viewModel.windowManager.orderedWindowsForSwitcher(),
+                        selectedIndex = altTabSelectedIndex,
+                        onSelectWindow = { id ->
+                            viewModel.dismissAltTab()
+                            viewModel.windowManager.focusWindow(id)
+                        },
+                        onDismiss = { viewModel.dismissAltTab() },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                // Windows 10-style Win+R Run Command Dialog
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = runDialogVisible,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.BottomStart).padding(18.dp).zIndex(7900f)
+                ) {
+                    CorexRunCommandDialog(
+                        onRun = { cmd -> viewModel.executeRunCommand(cmd) },
+                        onDismiss = { viewModel.closeRunDialog() }
+                    )
+                }
+
+                // Start Menu Flyout
                 androidx.compose.animation.AnimatedVisibility(
                     visible = activeFlyout == ActiveFlyout.START_MENU,
                     enter = slideInVertically(initialOffsetY = { it / 3 }) + fadeIn(),
@@ -668,7 +974,7 @@ private fun Win10ActiveDesktopShell(
                     )
                 }
 
-                // Action Center Flyout (slides from right edge)
+                // Action Center Flyout
                 androidx.compose.animation.AnimatedVisibility(
                     visible = activeFlyout == ActiveFlyout.ACTION_CENTER,
                     enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
@@ -724,7 +1030,7 @@ private fun Win10ActiveDesktopShell(
                     )
                 }
 
-                // Transient Windows-style Toast Banner
+                // Transient COREX Status Toast
                 if (!statusToast.isNullOrBlank()) {
                     Box(
                         modifier = Modifier
@@ -749,7 +1055,7 @@ private fun Win10ActiveDesktopShell(
                 activeFlyout = activeFlyout,
                 telemetry = telemetry,
                 unreadNotificationCount = notifications.count { !it.isRead },
-                touchpadVisible = pointerState.showTouchpad,
+                touchpadVisible = pointerState.touchPointerModeEnabled,
                 keyboardVisible = keyboardState.isVisible,
                 onStartClick = { viewModel.taskbarManager.toggleFlyout(ActiveFlyout.START_MENU) },
                 onSearchClick = { viewModel.taskbarManager.toggleFlyout(ActiveFlyout.SEARCH) },
@@ -759,11 +1065,7 @@ private fun Win10ActiveDesktopShell(
                     viewModel.taskbarManager.closeFlyouts()
                     viewModel.windowManager.toggleMinimizeFromTaskbar(winId)
                 },
-                onToggleTouchpad = {
-                    val next = !pointerState.showTouchpad
-                    viewModel.pointerManager.setShowTouchpad(next)
-                    scope.launch { viewModel.themeManager.update { it.copy(showOnScreenTouchpad = next) } }
-                },
+                onToggleTouchpad = { viewModel.toggleTouchPointerMode() },
                 onToggleKeyboard = { viewModel.keyboardManager.toggleVisibility() },
                 onNetworkClick = { viewModel.taskbarManager.toggleFlyout(ActiveFlyout.NETWORK) },
                 onVolumeClick = { viewModel.taskbarManager.toggleFlyout(ActiveFlyout.VOLUME) },
@@ -774,39 +1076,16 @@ private fun Win10ActiveDesktopShell(
                 },
                 onShowDesktopClick = {
                     viewModel.taskbarManager.closeFlyouts()
-                    viewModel.windowManager.minimizeAll()
+                    viewModel.windowManager.toggleShowDesktop()
                 }
             )
         }
 
-        // Veyra-style Realistic PC Mouse Pointer + Floating Mouse Control Ball Overlay
-        // Lives ABOVE the Mouse-Only Mode touch shield so user can always control mouse or exit Mouse Mode
+        // Pure Real Desktop Arrow Cursor Overlay (no floating control ball / virtual trackpad UI)
         Win10PointerOverlay(
             pointer = pointerState,
-            pointerManager = viewModel.pointerManager,
-            cursorScale = personalization.cursorScale,
-            containerWidthPx = fullWidthPx,
-            containerHeightPx = fullHeightPx,
-            desktopOriginInView = desktopOriginInView,
-            onRightClickAtPointer = { xDp, yDp ->
-                viewModel.taskbarManager.closeFlyouts()
-                val hitIcon = desktopIcons.firstOrNull { icon ->
-                    val cellW = 86f * iconScale
-                    val cellH = 88f * iconScale
-                    val bx = 10f + icon.col * cellW
-                    val by = 12f + icon.row * cellH
-                    xDp in bx..(bx + cellW) && yDp in by..(by + cellH)
-                }
-                if (hitIcon != null) {
-                    viewModel.desktopManager.selectIcon(hitIcon.id)
-                }
-                viewModel.desktopManager.showContextMenu(xDp, yDp, hitIcon?.id)
-            },
-            onTogglePointerVisible = { viewModel.togglePointerVisible() },
-            onToggleMouseOnlyMode = { viewModel.toggleMouseOnlyMode() },
-            onPersistControlBallState = { expanded, xFrac, yFrac ->
-                viewModel.persistControlBallState(expanded, xFrac, yFrac)
-            }
+            cursorScale = personalization.pointerSettings.cursorScale,
+            cursorAppearance = personalization.pointerSettings.cursorAppearance
         )
     }
 }

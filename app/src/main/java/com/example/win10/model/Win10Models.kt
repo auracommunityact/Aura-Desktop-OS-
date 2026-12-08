@@ -4,18 +4,19 @@ import androidx.compose.ui.graphics.Color
 import java.util.UUID
 
 enum class Win10AppId(val defaultTitle: String, val category: String) {
-    FILE_EXPLORER("File Explorer", "System"),
-    VEYRA_BROWSER("Veyra Browser", "Internet"),
-    SETTINGS("Settings", "System"),
-    NOTEPAD("Notepad", "Accessories"),
-    CALCULATOR("Calculator", "Accessories"),
-    PAINT("Paint", "Graphics"),
+    FILE_EXPLORER("COREX File Explorer", "System"),
+    VEYRA_BROWSER("COREX Browser", "Internet"),
+    SETTINGS("COREX Settings", "System"),
+    TERMINAL("COREX Terminal", "System"),
+    NOTEPAD("COREX Notepad", "Accessories"),
+    CALCULATOR("COREX Calculator", "Accessories"),
+    PAINT("Paint Studio", "Graphics"),
     PHOTOS("Photos", "Media"),
-    MEDIA_PLAYER("Media Player", "Media"),
+    MEDIA_PLAYER("COREX Media Player", "Media"),
     CLOCK("Clock", "Productivity"),
     CALENDAR("Calendar", "Productivity"),
-    TASK_MANAGER("Task Manager", "System"),
-    CONTROL_PANEL("Control Panel", "System"),
+    TASK_MANAGER("COREX Task Manager", "System"),
+    CONTROL_PANEL("COREX Control Center", "System"),
     RECYCLE_BIN("Recycle Bin", "System"),
     TEXT_EDITOR("Text Editor", "Productivity"),
     DOWNLOADS_MANAGER("Downloads Manager", "Internet")
@@ -92,24 +93,37 @@ data class LocalUserAccount(
 )
 
 enum class Win10Wallpaper(val id: String, val label: String) {
-    WIN10_BLUE("win10_blue", "Aura Hero Blue"),
+    WIN10_BLUE("win10_blue", "COREX Hero Blue"),
     ALPINE_TWILIGHT("alpine_twilight", "Alpine Twilight"),
-    DARK_SLATE("dark_slate", "Midnight Slate"),
-    DEEP_TEAL("deep_teal", "Oceanic Glass"),
+    DARK_SLATE("dark_slate", "Midnight Black"),
+    DEEP_TEAL("deep_teal", "Electric Horizon"),
     CUSTOM_URI("custom_uri", "Custom Picture")
 }
 
 enum class Win10AccentColor(val id: String, val label: String, val hex: Long) {
-    WINDOWS_BLUE("blue", "Default Blue", 0xFF0078D7),
-    STEEL_CYAN("cyan", "Cerulean", 0xFF0099BC),
+    CORE_BLUE("core_blue", "Core Blue", 0xFF3478F6),
+    ELECTRIC_CYAN("electric_cyan", "Electric Cyan", 0xFF00D9FF),
+    WINDOWS_BLUE("blue", "Classic Blue", 0xFF0078D7),
     EMERALD("green", "Forest Green", 0xFF107C10),
     IRIS_VIOLET("purple", "Iris Purple", 0xFF744DA9),
     CRIMSON("crimson", "Crimson", 0xFFE81123),
     AMBER("amber", "Amber Gold", 0xFFFF8C00),
-    ROSE("rose", "Magenta", 0xFFC30052),
-    SLATE("slate", "Storm Slate", 0xFF515C6B);
+    SLATE("slate", "Silver Slate", 0xFF515C6B);
 
     fun toColor(): Color = Color(hex)
+}
+
+enum class CursorAppearance(val id: String, val label: String) {
+    CLASSIC_WHITE("classic_white", "Classic White"),
+    MIDNIGHT_DARK("midnight_dark", "Midnight Dark"),
+    ELECTRIC_CYAN("electric_cyan", "Electric Cyan")
+}
+
+enum class ExplorerViewMode(val label: String) {
+    LARGE_ICONS("Large icons"),
+    SMALL_ICONS("Small icons"),
+    LIST("List"),
+    DETAILS("Details")
 }
 
 enum class TaskbarSearchMode(val label: String) {
@@ -132,9 +146,21 @@ enum class WallpaperFitMode(val id: String, val label: String) {
     CENTER("center", "Center")
 }
 
+data class PointerSettings(
+    val cursorSensitivity: Float = 1.0f,
+    val pointerSpeed: Float = 1.0f,
+    val cursorScale: Float = 1.0f,
+    val cursorAppearance: CursorAppearance = CursorAppearance.CLASSIC_WHITE,
+    val pointerAcceleration: Boolean = true,
+    val gestureSensitivity: Float = 1.0f,
+    val scrollSpeed: Float = 1.0f,
+    val doubleClickSpeedMs: Long = 320L,
+    val touchPointerModeEnabled: Boolean = true
+)
+
 data class PersonalizationState(
     val isDarkMode: Boolean = true,
-    val accentColor: Win10AccentColor = Win10AccentColor.WINDOWS_BLUE,
+    val accentColor: Win10AccentColor = Win10AccentColor.CORE_BLUE,
     val wallpaper: Win10Wallpaper = Win10Wallpaper.WIN10_BLUE,
     val customWallpaperUri: String? = null,
     val wallpaperFitMode: WallpaperFitMode = WallpaperFitMode.FILL,
@@ -144,12 +170,8 @@ data class PersonalizationState(
     val cursorScale: Float = 1.0f,
     val displayScale: Float = 1.0f,
     val orientationPref: ScreenOrientationPref = ScreenOrientationPref.LANDSCAPE,
-    val showOnScreenTouchpad: Boolean = true,
     val pointerEnabled: Boolean = true,
-    val mouseOnlyMode: Boolean = false,
-    val controlBallExpanded: Boolean = false,
-    val controlBallXFraction: Float = 0.88f,
-    val controlBallYFraction: Float = 0.72f,
+    val pointerSettings: PointerSettings = PointerSettings(),
     val useNativeKeyboardFallback: Boolean = false
 )
 
@@ -167,19 +189,15 @@ enum class CursorShape {
 
 data class PointerState(
     val enabled: Boolean = true,
-    val mouseOnlyMode: Boolean = false,
+    val touchPointerModeEnabled: Boolean = true,
     val xPx: Float = 420f,
     val yPx: Float = 240f,
     val shape: CursorShape = CursorShape.ARROW,
     val isPressed: Boolean = false,
-    val isDragLocked: Boolean = false,
+    val isDragging: Boolean = false,
     val isHoveringExternalMouse: Boolean = false,
-    val showTouchpad: Boolean = true,
-    val controlBallExpanded: Boolean = false,
-    val controlBallXFraction: Float = 0.88f,
-    val controlBallYFraction: Float = 0.72f,
-    val touchpadX: Float = 24f,
-    val touchpadY: Float = 24f
+    val clickPulseId: Long = 0L,
+    val clickPulseIsRight: Boolean = false
 )
 
 enum class ActiveFlyout {
@@ -284,7 +302,10 @@ data class BrowserTabState(
     val isLoading: Boolean = false,
     val progress: Int = 0,
     val canGoBack: Boolean = false,
-    val canGoForward: Boolean = false
+    val canGoForward: Boolean = false,
+    val isSecure: Boolean = true,
+    val securityHost: String = "",
+    val errorMessage: String? = null
 )
 
 data class BookmarkEntry(
@@ -321,7 +342,7 @@ data class DownloadEntry(
 
 data class CalendarEventItem(
     val id: String = UUID.randomUUID().toString(),
-    val dateIso: String, // YYYY-MM-DD
+    val dateIso: String,
     val title: String,
     val timeLabel: String = "All day"
 )

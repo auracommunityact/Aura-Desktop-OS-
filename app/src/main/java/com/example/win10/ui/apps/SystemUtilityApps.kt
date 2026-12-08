@@ -134,7 +134,7 @@ fun TaskManagerApp(viewModel: Win10DesktopViewModel) {
                     ratio = ramRatio
                 )
                 MetricBarCard(
-                    title = "Aura Desktop App Heap (JVM Runtime)",
+                    title = "COREX Desktop App Heap (JVM Runtime)",
                     detail = "${FileSystemManager.formatBytes(telemetry.appHeapUsedBytes)} used / ${FileSystemManager.formatBytes(telemetry.appHeapMaxBytes)} max",
                     ratio = heapRatio
                 )
@@ -174,29 +174,29 @@ private fun MetricBarCard(title: String, detail: String, ratio: Float) {
     }
 }
 
-// 10. CONTROL PANEL (classic categorized Windows 10 Control Panel)
+// 10. COREX CONTROL CENTER
 @Composable
 fun ControlPanelApp(viewModel: Win10DesktopViewModel) {
     val winColors = LocalWin10Colors.current
     data class PanelEntry(val title: String, val subtitle: String, val icon: ImageVector, val action: () -> Unit)
 
     val items = listOf(
-        PanelEntry("System and Security", "Device specs, storage, and simulator integrity", Icons.Filled.Security) {
-            viewModel.launchApp(Win10AppId.SETTINGS, launchArg = Win10SettingsCategory.SYSTEM.name)
+        PanelEntry("System & About COREX", "Device specs, display scale, and COREX Desktop 1.0 info", Icons.Filled.Security) {
+            viewModel.launchApp(Win10AppId.SETTINGS, launchArg = Win10SettingsCategory.UPDATE_SECURITY.name)
         },
         PanelEntry("Network and Internet", "Wi-Fi status and Android network settings", Icons.Filled.Wifi) {
             viewModel.launchApp(Win10AppId.SETTINGS, launchArg = Win10SettingsCategory.NETWORK.name)
         },
-        PanelEntry("Hardware and Sound", "Pointer, touchpad, Bluetooth, and volume", Icons.Filled.Devices) {
+        PanelEntry("Mouse, Pointer & Keyboard", "Direct-touch cursor sensitivity, gestures, Bluetooth & OTG", Icons.Filled.Devices) {
             viewModel.launchApp(Win10AppId.SETTINGS, launchArg = Win10SettingsCategory.DEVICES.name)
         },
-        PanelEntry("Programs", "All 15 built-in Aura Desktop OS apps", Icons.Filled.Apps) {
+        PanelEntry("Programs", "All integrated COREX Desktop applications", Icons.Filled.Apps) {
             viewModel.launchApp(Win10AppId.SETTINGS, launchArg = Win10SettingsCategory.APPS.name)
         },
         PanelEntry("User Accounts", "Local accounts, avatars, password & PIN", Icons.Filled.Person) {
             viewModel.launchApp(Win10AppId.SETTINGS, launchArg = Win10SettingsCategory.ACCOUNTS.name)
         },
-        PanelEntry("Appearance & Personalization", "Wallpaper, Dark/Light mode, accent color", Icons.Filled.Brush) {
+        PanelEntry("Appearance & Personalization", "Wallpaper, Midnight Black Dark/Light theme, Core Blue accents", Icons.Filled.Brush) {
             viewModel.launchApp(Win10AppId.SETTINGS, launchArg = Win10SettingsCategory.PERSONALIZATION.name)
         },
         PanelEntry("Clock and Region", "Locale, time zone, and Android date settings", Icons.Filled.Language) {
@@ -208,7 +208,7 @@ fun ControlPanelApp(viewModel: Win10DesktopViewModel) {
     )
 
     Column(modifier = Modifier.fillMaxSize().background(winColors.windowBg).padding(14.dp)) {
-        Text("Adjust your computer's settings", style = MaterialTheme.typography.headlineMedium, color = winColors.textPrimary)
+        Text("COREX Control Center", style = MaterialTheme.typography.headlineMedium, color = winColors.textPrimary)
         Spacer(modifier = Modifier.height(10.dp))
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 240.dp),
@@ -321,7 +321,7 @@ fun RecycleBinApp(viewModel: Win10DesktopViewModel) {
     }
 }
 
-// 12. DOWNLOADS MANAGER (tracks real Veyra Browser HTTP downloads)
+// 12. DOWNLOADS MANAGER (tracks real COREX Browser GeckoView downloads + APK install handoff)
 @Composable
 fun DownloadsManagerApp(viewModel: Win10DesktopViewModel) {
     val winColors = LocalWin10Colors.current
@@ -333,7 +333,7 @@ fun DownloadsManagerApp(viewModel: Win10DesktopViewModel) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Downloads Manager (${downloads.size})", style = MaterialTheme.typography.titleLarge, color = winColors.textPrimary)
+            Text("COREX Downloads Manager (${downloads.size})", style = MaterialTheme.typography.titleLarge, color = winColors.textPrimary)
             OutlinedButton(onClick = { viewModel.launchApp(Win10AppId.FILE_EXPLORER, launchArg = "Downloads") }) {
                 Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
@@ -344,11 +344,12 @@ fun DownloadsManagerApp(viewModel: Win10DesktopViewModel) {
 
         if (downloads.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("No downloads yet. Files downloaded in Veyra Browser appear here with live progress.", style = MaterialTheme.typography.bodyMedium, color = winColors.textSecondary)
+                Text("No downloads yet. Files and APKs downloaded in COREX Browser appear here with live progress.", style = MaterialTheme.typography.bodyMedium, color = winColors.textSecondary)
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(downloads, key = { it.id }) { dl ->
+                    val isApk = dl.fileName.lowercase().endsWith(".apk")
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -361,6 +362,26 @@ fun DownloadsManagerApp(viewModel: Win10DesktopViewModel) {
                             Text(dl.fileName, style = MaterialTheme.typography.bodyMedium, color = winColors.textPrimary, fontWeight = FontWeight.Medium)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (dl.status == DownloadStatus.COMPLETED) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val target = viewModel.fileSystemManager.folderFile(dl.localPath)
+                                            val entry = com.example.win10.model.FileEntry(
+                                                id = dl.id,
+                                                name = dl.fileName,
+                                                path = dl.localPath,
+                                                isDirectory = false,
+                                                sizeBytes = target.length(),
+                                                lastModifiedMs = target.lastModified(),
+                                                mimeType = FileSystemManager.guessMimeType(dl.fileName),
+                                                sourceKind = com.example.win10.model.FileSourceKind.VIRTUAL_LOCAL
+                                            )
+                                            viewModel.fileSystemManager.openEntryWithAndroidApp(entry)
+                                                .onFailure { viewModel.showToast(it.localizedMessage ?: "Unable to open ${dl.fileName}") }
+                                        },
+                                        modifier = Modifier.height(30.dp)
+                                    ) {
+                                        Text(if (isApk) "Install APK" else "Open File", style = MaterialTheme.typography.labelSmall)
+                                    }
                                     Icon(Icons.Filled.DownloadDone, contentDescription = "Completed", tint = Color(0xFF4ADE80), modifier = Modifier.size(18.dp))
                                 }
                                 Icon(

@@ -19,9 +19,10 @@ dependencyResolutionManagement {
   repositories {
     google()
     mavenCentral()
+    maven { url = uri("https://maven.mozilla.org/maven2/") }
   }
 }
 
-rootProject.name = "Aura Desktop OS"
+rootProject.name = "COREX Desktop"
 
 include(":app")

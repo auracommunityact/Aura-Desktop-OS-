@@ -1,6 +1,7 @@
 package com.example
 
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -8,6 +9,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.example.security.configureAppCheck
+import com.example.win10.manager.CorexHardwareKeyBus
 import com.example.win10.ui.shell.Win10SimulatorRoot
 
 class MainActivity : ComponentActivity() {
@@ -23,6 +25,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             Win10SimulatorRoot()
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (CorexHardwareKeyBus.emit(event)) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

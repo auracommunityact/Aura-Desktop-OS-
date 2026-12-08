@@ -18,15 +18,16 @@ import com.example.win10.manager.StartMenuManager
 import com.example.win10.manager.TaskbarManager
 import com.example.win10.manager.ThemeManager
 import com.example.win10.manager.WindowManager
-import com.example.win10.model.ActiveFlyout
 import com.example.win10.model.BookmarkEntry
 import com.example.win10.model.CalendarEventItem
-import com.example.win10.model.DesktopSessionPhase
 import com.example.win10.model.DownloadEntry
 import com.example.win10.model.DownloadStatus
 import com.example.win10.model.HistoryEntry
+import com.example.win10.model.PointerSettings
 import com.example.win10.model.SearchEngine
+import com.example.win10.model.WallpaperFitMode
 import com.example.win10.model.Win10AppId
+import com.example.win10.model.Win10Wallpaper
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -40,7 +41,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -77,6 +77,18 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
     private val keyHistory = stringPreferencesKey("veyra_history_json")
     private val keyCalendarEvents = stringPreferencesKey("calendar_events_json")
 
+    private val _bootCompleted = MutableStateFlow(false)
+    val bootCompleted: StateFlow<Boolean> = _bootCompleted.asStateFlow()
+
+    private val _altTabVisible = MutableStateFlow(false)
+    val altTabVisible: StateFlow<Boolean> = _altTabVisible.asStateFlow()
+
+    private val _altTabSelectedIndex = MutableStateFlow(0)
+    val altTabSelectedIndex: StateFlow<Int> = _altTabSelectedIndex.asStateFlow()
+
+    private val _runDialogVisible = MutableStateFlow(false)
+    val runDialogVisible: StateFlow<Boolean> = _runDialogVisible.asStateFlow()
+
     private val _bookmarks = MutableStateFlow(defaultBookmarks())
     val bookmarks: StateFlow<List<BookmarkEntry>> = _bookmarks.asStateFlow()
 
@@ -94,6 +106,9 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
 
     private val _browserJsEnabled = MutableStateFlow(true)
     val browserJsEnabled: StateFlow<Boolean> = _browserJsEnabled.asStateFlow()
+
+    private val _browserCookiesEnabled = MutableStateFlow(true)
+    val browserCookiesEnabled: StateFlow<Boolean> = _browserCookiesEnabled.asStateFlow()
 
     private val _calendarEvents = MutableStateFlow<List<CalendarEventItem>>(emptyList())
     val calendarEvents: StateFlow<List<CalendarEventItem>> = _calendarEvents.asStateFlow()
@@ -117,11 +132,7 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
             val theme = themeManager.state.value
             pointerManager.restorePersistedState(
                 enabled = theme.pointerEnabled,
-                mouseOnlyMode = theme.mouseOnlyMode,
-                showControlBall = theme.showOnScreenTouchpad,
-                expanded = theme.controlBallExpanded,
-                xFraction = theme.controlBallXFraction,
-                yFraction = theme.controlBallYFraction
+                touchPointerModeEnabled = theme.pointerSettings.touchPointerModeEnabled
             )
             notificationManager.refreshTelemetry()
         }
@@ -135,6 +146,10 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    fun markBootComplete() {
+        _bootCompleted.value = true
+    }
+
     fun updateWorkspaceSize(widthDp: Float, heightDp: Float) {
         if (widthDp > 0f && heightDp > 0f) {
             _workspaceSizeDp.value = widthDp to heightDp
@@ -146,8 +161,8 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
             fileSystemManager.initialize(userId)
             notificationManager.pushNotification(
                 Win10AppId.SETTINGS,
-                "Welcome back, $displayName",
-                "Aura Desktop OS local session initialized. All desktop windows and workspace files are ready."
+                "Welcome to COREX Desktop, $displayName",
+                "Desktop session ready. Slide anywhere to move the arrow cursor, tap to click, or connect a mouse & keyboard."
             )
         }
     }
@@ -163,7 +178,78 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
         )
         taskbarManager.closeFlyouts()
         desktopManager.dismissContextMenu()
+        _runDialogVisible.value = false
+        _altTabVisible.value = false
         viewModelScope.launch { startMenuManager.recordAppLaunch(appId) }
+    }
+
+    fun triggerAltTab(reverse: Boolean = false) {
+        val ordered = windowManager.orderedWindowsForSwitcher()
+        if (ordered.isEmpty()) return
+        if (!_altTabVisible.value) {
+            _altTabVisible.value = true
+            _altTabSelectedIndex.value = if (ordered.size > 1) 1 else 0
+        } else {
+            val count = ordered.size
+            val next = if (reverse) {
+                (_altTabSelectedIndex.value - 1 + count) % count
+            } else {
+                (_altTabSelectedIndex.value + 1) % count
+            }
+            _altTabSelectedIndex.value = next
+        }
+    }
+
+    fun commitAltTabSelection() {
+        if (!_altTabVisible.value) return
+        val ordered = windowManager.orderedWindowsForSwitcher()
+        val chosen = ordered.getOrNull(_altTabSelectedIndex.value)
+        _altTabVisible.value = false
+        if (chosen != null) {
+            windowManager.focusWindow(chosen.id)
+        }
+    }
+
+    fun dismissAltTab() {
+        _altTabVisible.value = false
+    }
+
+    fun openRunDialog() {
+        taskbarManager.closeFlyouts()
+        desktopManager.dismissContextMenu()
+        _runDialogVisible.value = true
+    }
+
+    fun closeRunDialog() {
+        _runDialogVisible.value = false
+    }
+
+    fun executeRunCommand(rawCommand: String) {
+        val cmd = rawCommand.trim()
+        val lower = cmd.lowercase()
+        _runDialogVisible.value = false
+        when {
+            lower in setOf("explorer", "files", "file explorer") -> launchApp(Win10AppId.FILE_EXPLORER)
+            lower in setOf("browser", "corex", "web", "gecko", "firefox") -> launchApp(Win10AppId.VEYRA_BROWSER)
+            lower in setOf("cmd", "terminal", "sh", "bash", "console") -> launchApp(Win10AppId.TERMINAL)
+            lower in setOf("notepad", "note") -> launchApp(Win10AppId.NOTEPAD)
+            lower in setOf("calc", "calculator") -> launchApp(Win10AppId.CALCULATOR)
+            lower in setOf("settings", "ms-settings:") -> launchApp(Win10AppId.SETTINGS)
+            lower in setOf("control", "control panel", "control center") -> launchApp(Win10AppId.CONTROL_PANEL)
+            lower in setOf("taskmgr", "task manager") -> launchApp(Win10AppId.TASK_MANAGER)
+            lower in setOf("paint", "mspaint") -> launchApp(Win10AppId.PAINT)
+            lower in setOf("photos") -> launchApp(Win10AppId.PHOTOS)
+            lower in setOf("media", "player") -> launchApp(Win10AppId.MEDIA_PLAYER)
+            lower in setOf("clock") -> launchApp(Win10AppId.CLOCK)
+            lower in setOf("calendar") -> launchApp(Win10AppId.CALENDAR)
+            lower in setOf("downloads") -> launchApp(Win10AppId.DOWNLOADS_MANAGER)
+            lower in setOf("code", "editor") -> launchApp(Win10AppId.TEXT_EDITOR)
+            lower.startsWith("http://") || lower.startsWith("https://") || lower.contains('.') -> {
+                val url = if (lower.startsWith("http://") || lower.startsWith("https://")) cmd else "https://$cmd"
+                launchApp(Win10AppId.VEYRA_BROWSER, launchArg = url)
+            }
+            else -> showToast("COREX Run: unknown command '$cmd'")
+        }
     }
 
     fun signOutAndResetSession() {
@@ -171,6 +257,8 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
         taskbarManager.closeFlyouts()
         desktopManager.dismissContextMenu()
         keyboardManager.hide()
+        _altTabVisible.value = false
+        _runDialogVisible.value = false
         accountManager.signOut()
     }
 
@@ -178,6 +266,8 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
         taskbarManager.closeFlyouts()
         desktopManager.dismissContextMenu()
         keyboardManager.hide()
+        _altTabVisible.value = false
+        _runDialogVisible.value = false
         accountManager.lockDesktop()
     }
 
@@ -186,8 +276,11 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
         taskbarManager.closeFlyouts()
         desktopManager.dismissContextMenu()
         keyboardManager.hide()
+        _altTabVisible.value = false
+        _runDialogVisible.value = false
+        _bootCompleted.value = false
         accountManager.lockDesktop()
-        showToast("Aura Desktop OS restarted.")
+        showToast("COREX Desktop restarting...")
     }
 
     fun showToast(message: String) {
@@ -210,6 +303,10 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
         _browserJsEnabled.value = enabled
     }
 
+    fun setBrowserCookiesEnabled(enabled: Boolean) {
+        _browserCookiesEnabled.value = enabled
+    }
+
     fun addBookmark(title: String, url: String) {
         val cleanUrl = url.trim()
         if (cleanUrl.isBlank()) return
@@ -221,7 +318,7 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
         val next = listOf(BookmarkEntry(title = title.ifBlank { cleanUrl }, url = cleanUrl)) + _bookmarks.value
         _bookmarks.value = next
         persistBookmarks(next)
-        showToast("Bookmarked in Veyra Browser")
+        showToast("Bookmarked in COREX Browser")
     }
 
     fun removeBookmark(id: String) {
@@ -233,7 +330,7 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
     fun recordHistory(title: String, url: String, isPrivate: Boolean) {
         if (isPrivate || url.isBlank() || url.startsWith("about:")) return
         val next = (listOf(HistoryEntry(title = title.ifBlank { url }, url = url)) +
-            _history.value.filterNot { it.url == url }).take(100)
+            _history.value.filterNot { it.url == url }).take(120)
         _history.value = next
         persistHistory(next)
     }
@@ -262,14 +359,14 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
         notificationManager.pushNotification(
             Win10AppId.DOWNLOADS_MANAGER,
             "Downloading $cleanName",
-            "Saving to Virtual Workspace / Downloads"
+            "Saving to COREX Workspace / Downloads"
         )
 
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 12_000
-                    readTimeout = 20_000
+                    connectTimeout = 15_000
+                    readTimeout = 25_000
                     instanceFollowRedirects = true
                 }
                 val total = connection.contentLengthLong
@@ -317,7 +414,7 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
                 notificationManager.pushNotification(
                     Win10AppId.DOWNLOADS_MANAGER,
                     "Download failed",
-                    "${e.localizedMessage ?: "Unable to download $cleanName"}"
+                    e.localizedMessage ?: "Unable to download $cleanName"
                 )
             }
         }
@@ -345,41 +442,47 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
         persistCalendarEvents(next)
     }
 
-    fun toggleMouseOnlyMode() {
-        val next = !pointerManager.state.value.mouseOnlyMode
-        pointerManager.setMouseOnlyMode(next)
+    fun updatePointerSettings(transform: (PointerSettings) -> PointerSettings) {
         viewModelScope.launch {
-            themeManager.update {
-                it.copy(
-                    mouseOnlyMode = next,
-                    pointerEnabled = if (next) true else it.pointerEnabled,
-                    showOnScreenTouchpad = if (next) true else it.showOnScreenTouchpad
+            themeManager.update { current ->
+                val updated = transform(current.pointerSettings)
+                pointerManager.setTouchPointerModeEnabled(updated.touchPointerModeEnabled)
+                current.copy(
+                    cursorScale = updated.cursorScale,
+                    pointerEnabled = if (updated.touchPointerModeEnabled) true else current.pointerEnabled,
+                    pointerSettings = updated
                 )
             }
         }
-        showToast(if (next) "PC Mouse-Only Mode ON — Desktop touch disabled" else "PC Mouse-Only Mode OFF — Touch restored")
+    }
+
+    fun toggleTouchPointerMode() {
+        val next = !pointerManager.state.value.touchPointerModeEnabled
+        pointerManager.setTouchPointerModeEnabled(next)
+        viewModelScope.launch {
+            themeManager.update { current ->
+                current.copy(
+                    pointerEnabled = if (next) true else current.pointerEnabled,
+                    pointerSettings = current.pointerSettings.copy(touchPointerModeEnabled = next)
+                )
+            }
+        }
+        showToast(
+            if (next) "Direct-Touch Desktop Cursor ON (Slide to move • Tap to click • 2-Finger tap = Right-Click)"
+            else "Direct-Touch Cursor OFF (Standard Touch Mode)"
+        )
     }
 
     fun togglePointerVisible() {
         val next = !pointerManager.state.value.enabled
         pointerManager.setEnabled(next)
         viewModelScope.launch {
-            themeManager.update {
-                it.copy(
+            themeManager.update { current ->
+                current.copy(
                     pointerEnabled = next,
-                    mouseOnlyMode = if (!next) false else it.mouseOnlyMode
-                )
-            }
-        }
-    }
-
-    fun persistControlBallState(expanded: Boolean, xFrac: Float, yFrac: Float) {
-        viewModelScope.launch {
-            themeManager.update {
-                it.copy(
-                    controlBallExpanded = expanded,
-                    controlBallXFraction = xFrac.coerceIn(0.02f, 0.94f),
-                    controlBallYFraction = yFrac.coerceIn(0.04f, 0.84f)
+                    pointerSettings = current.pointerSettings.copy(
+                        touchPointerModeEnabled = if (!next) false else current.pointerSettings.touchPointerModeEnabled
+                    )
                 )
             }
         }
@@ -397,7 +500,7 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
                     notificationManager.pushNotification(
                         Win10AppId.FILE_EXPLORER,
                         "Storage connected",
-                        "Authorized Android folder '${mount.label}' is ready in File Explorer."
+                        "Authorized Android folder '${mount.label}' is ready in COREX File Explorer."
                     )
                 }
                 .onFailure {
@@ -421,8 +524,8 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun applyWallpaperCustomization(
-        wallpaper: com.example.win10.model.Win10Wallpaper,
-        fitMode: com.example.win10.model.WallpaperFitMode,
+        wallpaper: Win10Wallpaper,
+        fitMode: WallpaperFitMode,
         customUri: String?
     ) {
         viewModelScope.launch {
@@ -430,7 +533,7 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
                 it.copy(
                     wallpaper = wallpaper,
                     wallpaperFitMode = fitMode,
-                    customWallpaperUri = if (wallpaper == com.example.win10.model.Win10Wallpaper.CUSTOM_URI) {
+                    customWallpaperUri = if (wallpaper == Win10Wallpaper.CUSTOM_URI) {
                         customUri ?: it.customWallpaperUri
                     } else {
                         it.customWallpaperUri
@@ -477,7 +580,8 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
             BookmarkEntry(title = "Google", url = "https://www.google.com"),
             BookmarkEntry(title = "Wikipedia", url = "https://en.wikipedia.org"),
             BookmarkEntry(title = "GitHub", url = "https://github.com"),
-            BookmarkEntry(title = "DuckDuckGo", url = "https://duckduckgo.com")
+            BookmarkEntry(title = "DuckDuckGo", url = "https://duckduckgo.com"),
+            BookmarkEntry(title = "Mozilla MDN", url = "https://developer.mozilla.org")
         )
     }
 }

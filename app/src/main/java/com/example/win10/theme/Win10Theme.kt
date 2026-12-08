@@ -18,11 +18,31 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.PlusJakartaSansFontFamily
 import com.example.win10.model.PersonalizationState
 
+/**
+ * Official COREX Desktop Brand Palette:
+ * - Midnight Black: #10131C
+ * - Core Blue: #3478F6
+ * - Silver: #C5CBD5
+ * - Pure White: #FFFFFF
+ * - Electric Cyan: #00D9FF
+ */
+object CorexPalette {
+    val MidnightBlack = Color(0xFF10131C)
+    val MidnightSurface = Color(0xFF171B26)
+    val MidnightElevated = Color(0xFF1F2534)
+    val CoreBlue = Color(0xFF3478F6)
+    val Silver = Color(0xFFC5CBD5)
+    val PureWhite = Color(0xFFFFFFFF)
+    val ElectricCyan = Color(0xFF00D9FF)
+    val MidnightBorder = Color(0xFF2B3245)
+}
+
 data class Win10Colors(
     val isDark: Boolean,
     val accent: Color,
     val accentLight: Color,
     val accentDark: Color,
+    val electricCyan: Color,
     val taskbarBg: Color,
     val taskbarBorder: Color,
     val startMenuBg: Color,
@@ -43,12 +63,12 @@ data class Win10Colors(
 )
 
 val LocalWin10Colors = staticCompositionLocalOf {
-    buildWin10Colors(isDark = true, accent = Color(0xFF0078D7))
+    buildWin10Colors(isDark = true, accent = CorexPalette.CoreBlue)
 }
 
 fun buildWin10Colors(isDark: Boolean, accent: Color): Win10Colors {
     val accentLight = Color(
-        red = (accent.red + 0.18f).coerceAtMost(1f),
+        red = (accent.red + 0.16f).coerceAtMost(1f),
         green = (accent.green + 0.18f).coerceAtMost(1f),
         blue = (accent.blue + 0.18f).coerceAtMost(1f),
         alpha = 1f
@@ -65,22 +85,23 @@ fun buildWin10Colors(isDark: Boolean, accent: Color): Win10Colors {
             accent = accent,
             accentLight = accentLight,
             accentDark = accentDark,
-            taskbarBg = Color(0xEB101010),
-            taskbarBorder = Color(0xFF2B2B2B),
-            startMenuBg = Color(0xF21B1B1B),
-            flyoutBg = Color(0xF21F1F1F),
-            windowBg = Color(0xFF191919),
-            windowSurface = Color(0xFF202020),
-            windowSurfaceAlt = Color(0xFF2B2B2B),
-            windowTitleBarActive = Color(0xFF141414),
-            windowTitleBarInactive = Color(0xFF242424),
-            windowBorderActive = accent.copy(alpha = 0.85f),
-            windowBorderInactive = Color(0xFF3E3E3E),
+            electricCyan = CorexPalette.ElectricCyan,
+            taskbarBg = Color(0xF010131C),
+            taskbarBorder = CorexPalette.MidnightBorder,
+            startMenuBg = Color(0xF5141824),
+            flyoutBg = Color(0xF5171C29),
+            windowBg = CorexPalette.MidnightBlack,
+            windowSurface = CorexPalette.MidnightSurface,
+            windowSurfaceAlt = CorexPalette.MidnightElevated,
+            windowTitleBarActive = Color(0xFF0D1018),
+            windowTitleBarInactive = Color(0xFF1A1F2C),
+            windowBorderActive = accent.copy(alpha = 0.90f),
+            windowBorderInactive = CorexPalette.MidnightBorder,
             closeButtonHover = Color(0xFFE81123),
-            textPrimary = Color(0xFFF3F3F3),
-            textSecondary = Color(0xFFA8A8A8),
-            divider = Color(0xFF333333),
-            tileSurface = accent.copy(alpha = 0.88f),
+            textPrimary = CorexPalette.PureWhite,
+            textSecondary = CorexPalette.Silver,
+            divider = CorexPalette.MidnightBorder,
+            tileSurface = accent.copy(alpha = 0.90f),
             selectionBg = accent.copy(alpha = 0.32f)
         )
     } else {
@@ -89,23 +110,24 @@ fun buildWin10Colors(isDark: Boolean, accent: Color): Win10Colors {
             accent = accent,
             accentLight = accentLight,
             accentDark = accentDark,
-            taskbarBg = Color(0xF0E6E9EE),
-            taskbarBorder = Color(0xFFC5CCD6),
-            startMenuBg = Color(0xF5EFEFEF),
-            flyoutBg = Color(0xF5F3F3F3),
-            windowBg = Color(0xFFFFFFFF),
-            windowSurface = Color(0xFFF3F3F3),
-            windowSurfaceAlt = Color(0xFFE5E5E5),
-            windowTitleBarActive = Color(0xFFFFFFFF),
-            windowTitleBarInactive = Color(0xFFF0F0F0),
+            electricCyan = Color(0xFF0099C2),
+            taskbarBg = Color(0xF2E8ECF2),
+            taskbarBorder = Color(0xFFC5CBD5),
+            startMenuBg = Color(0xF7F1F4F8),
+            flyoutBg = Color(0xF7F5F7FA),
+            windowBg = CorexPalette.PureWhite,
+            windowSurface = Color(0xFFF3F5F9),
+            windowSurfaceAlt = Color(0xFFE5EAF2),
+            windowTitleBarActive = CorexPalette.PureWhite,
+            windowTitleBarInactive = Color(0xFFEEF1F6),
             windowBorderActive = accent,
-            windowBorderInactive = Color(0xFFB8B8B8),
+            windowBorderInactive = Color(0xFFB8C0CC),
             closeButtonHover = Color(0xFFE81123),
-            textPrimary = Color(0xFF111111),
-            textSecondary = Color(0xFF555555),
-            divider = Color(0xFFD6D6D6),
+            textPrimary = CorexPalette.MidnightBlack,
+            textSecondary = Color(0xFF4B5565),
+            divider = Color(0xFFD2D8E2),
             tileSurface = accent,
-            selectionBg = accent.copy(alpha = 0.22f)
+            selectionBg = accent.copy(alpha = 0.20f)
         )
     }
 }
@@ -198,8 +220,8 @@ fun Win10DesktopTheme(
         darkColorScheme(
             primary = accent,
             onPrimary = Color.White,
-            secondary = win10Colors.accentLight,
-            onSecondary = Color.Black,
+            secondary = CorexPalette.ElectricCyan,
+            onSecondary = CorexPalette.MidnightBlack,
             background = win10Colors.windowBg,
             onBackground = win10Colors.textPrimary,
             surface = win10Colors.windowSurface,

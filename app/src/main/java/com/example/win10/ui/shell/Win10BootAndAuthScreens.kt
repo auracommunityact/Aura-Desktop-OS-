@@ -1,5 +1,14 @@
 package com.example.win10.ui.shell
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,78 +53,286 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.win10.manager.AccountUiState
 import com.example.win10.model.PersonalizationState
 import com.example.win10.model.SystemTelemetry
 import com.example.win10.model.VirtualKeyEvent
-import com.example.win10.theme.LocalWin10Colors
+import com.example.win10.theme.CorexPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 @Composable
-fun Win10OobeWelcomeScreen(
-    onGetStarted: () -> Unit
+fun CorexBrandMark(
+    size: Dp = 64.dp,
+    modifier: Modifier = Modifier
 ) {
-    val winColors = LocalWin10Colors.current
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val pad = w * 0.08f
+        val gap = w * 0.09f
+        val cellW = (w - pad * 2f - gap) / 2f
+        val cellH = (h - pad * 2f - gap) / 2f
+
+        // Subtle ambient core glow
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    CorexPalette.ElectricCyan.copy(alpha = 0.28f),
+                    CorexPalette.CoreBlue.copy(alpha = 0.12f),
+                    Color.Transparent
+                ),
+                center = Offset(w / 2f, h / 2f),
+                radius = w * 0.62f
+            )
+        )
+
+        // Four precision COREX desktop quadrants
+        drawRect(
+            color = CorexPalette.CoreBlue,
+            topLeft = Offset(pad, pad),
+            size = Size(cellW, cellH)
+        )
+        drawRect(
+            color = CorexPalette.ElectricCyan,
+            topLeft = Offset(pad + cellW + gap, pad),
+            size = Size(cellW, cellH)
+        )
+        drawRect(
+            color = CorexPalette.CoreBlue.copy(alpha = 0.85f),
+            topLeft = Offset(pad, pad + cellH + gap),
+            size = Size(cellW, cellH)
+        )
+        drawRect(
+            color = CorexPalette.PureWhite,
+            topLeft = Offset(pad + cellW + gap, pad + cellH + gap),
+            size = Size(cellW, cellH)
+        )
+    }
+}
+
+@Composable
+fun CorexBootSplashScreen(
+    isDataReady: Boolean,
+    onBootComplete: () -> Unit
+) {
+    var revealed by remember { mutableStateOf(false) }
+    val contentAlpha by animateFloatAsState(
+        targetValue = if (revealed) 1f else 0f,
+        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+        label = "corex_boot_alpha"
+    )
+    val spinTransition = rememberInfiniteTransition(label = "corex_boot_spinner")
+    val ringAngle by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(1150, easing = LinearEasing), RepeatMode.Restart),
+        label = "corex_boot_ring"
+    )
+
+    LaunchedEffect(Unit) {
+        revealed = true
+    }
+
+    LaunchedEffect(isDataReady) {
+        if (isDataReady) {
+            delay(1350L)
+            onBootComplete()
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF005A9E))
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFF182238),
+                        CorexPalette.MidnightBlack,
+                        Color(0xFF090B12)
+                    )
+                )
+            )
+            .safeDrawingPadding()
+            .testTag("corex_boot_screen"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .alpha(contentAlpha)
+                .padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            CorexBrandMark(size = 76.dp)
+            Spacer(modifier = Modifier.height(22.dp))
+            Text(
+                text = "COREX",
+                fontSize = 36.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 6.sp,
+                color = CorexPalette.PureWhite
+            )
+            Text(
+                text = "DESKTOP",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 8.sp,
+                color = CorexPalette.ElectricCyan
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = "The Core of Computing.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = CorexPalette.Silver
+            )
+            Spacer(modifier = Modifier.height(28.dp))
+
+            // Smooth Windows/COREX circular boot indicator
+            Canvas(modifier = Modifier.size(34.dp)) {
+                drawArc(
+                    color = CorexPalette.MidnightBorder,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    style = Stroke(width = 3.dp.toPx())
+                )
+                drawArc(
+                    brush = Brush.sweepGradient(
+                        colors = listOf(
+                            CorexPalette.CoreBlue,
+                            CorexPalette.ElectricCyan,
+                            CorexPalette.PureWhite
+                        )
+                    ),
+                    startAngle = ringAngle,
+                    sweepAngle = 120f,
+                    useCenter = false,
+                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .alpha(contentAlpha)
+                .padding(bottom = 26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = "A PRODUCT BY AURA COMMUNITY ACT",
+                style = MaterialTheme.typography.labelSmall,
+                letterSpacing = 1.8.sp,
+                color = CorexPalette.Silver
+            )
+            Text(
+                text = "Version 1.0 | Desktop Environment",
+                style = MaterialTheme.typography.labelSmall,
+                color = CorexPalette.Silver.copy(alpha = 0.72f)
+            )
+        }
+    }
+}
+
+@Composable
+fun Win10OobeWelcomeScreen(
+    onGetStarted: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        CorexPalette.MidnightBlack,
+                        Color(0xFF152544),
+                        CorexPalette.MidnightBlack
+                    )
+                )
+            )
             .safeDrawingPadding(),
         contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 520.dp)
+                .widthIn(max = 560.dp)
                 .padding(32.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Win10StartLogoIcon(tint = Color.White, size = 56.dp)
-            Spacer(modifier = Modifier.height(24.dp))
+            CorexBrandMark(size = 64.dp)
+            Spacer(modifier = Modifier.height(20.dp))
             Text(
-                text = "Welcome to Aura Desktop OS",
-                style = MaterialTheme.typography.headlineLarge,
-                color = Color.White,
-                fontWeight = FontWeight.Light
+                text = "COREX",
+                fontSize = 32.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 5.sp,
+                color = CorexPalette.PureWhite
+            )
+            Text(
+                text = "DESKTOP",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 6.sp,
+                color = CorexPalette.ElectricCyan
             )
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "Windows 10 PC Simulator for Android • Developed by Aura Community ACT",
-                style = MaterialTheme.typography.bodyLarge,
-                color = Color.White.copy(alpha = 0.85f)
+                text = "The Core of Computing.",
+                style = MaterialTheme.typography.titleMedium,
+                color = CorexPalette.PureWhite
             )
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Let's set up your local PC account. Your password and optional PIN are securely hashed on this device — no internet connection required.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.8f)
+                text = "A PRODUCT BY AURA COMMUNITY ACT",
+                style = MaterialTheme.typography.labelSmall,
+                letterSpacing = 1.5.sp,
+                color = CorexPalette.Silver
             )
-            Spacer(modifier = Modifier.height(32.dp))
+            Text(
+                text = "Version 1.0 | Desktop Environment",
+                style = MaterialTheme.typography.labelSmall,
+                color = CorexPalette.Silver.copy(alpha = 0.75f)
+            )
+            Spacer(modifier = Modifier.height(22.dp))
+            Text(
+                text = "Set up your local desktop account to enter COREX Desktop. Your password and optional PIN stay securely hashed offline on this device.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = CorexPalette.Silver,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(30.dp))
             Button(
                 onClick = onGetStarted,
                 modifier = Modifier
                     .height(48.dp)
-                    .widthIn(min = 200.dp)
+                    .widthIn(min = 220.dp)
                     .testTag("oobe_get_started_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.White,
-                    contentColor = Color(0xFF005A9E)
+                    containerColor = CorexPalette.CoreBlue,
+                    contentColor = CorexPalette.PureWhite
                 ),
                 shape = MaterialTheme.shapes.small
             ) {
@@ -167,7 +384,11 @@ fun Win10OobeAccountSetupScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF004E8C))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(CorexPalette.MidnightBlack, Color(0xFF142442))
+                )
+            )
             .safeDrawingPadding(),
         contentAlignment = Alignment.Center
     ) {
@@ -175,8 +396,8 @@ fun Win10OobeAccountSetupScreen(
             modifier = Modifier
                 .widthIn(max = 520.dp)
                 .fillMaxWidth()
-                .background(Color(0xFF1A1A1A).copy(alpha = 0.94f))
-                .border(1.dp, Color.White.copy(alpha = 0.2f))
+                .background(CorexPalette.MidnightSurface.copy(alpha = 0.96f))
+                .border(1.dp, CorexPalette.MidnightBorder)
                 .padding(24.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -188,25 +409,25 @@ fun Win10OobeAccountSetupScreen(
             ) {
                 Column {
                     Text(
-                        text = "Who's going to use this PC?",
+                        text = "Who's going to use COREX Desktop?",
                         style = MaterialTheme.typography.headlineMedium,
-                        color = Color.White
+                        color = CorexPalette.PureWhite
                     )
                     Text(
-                        text = "Create a local administrator account (offline & salted PBKDF2-SHA256)",
+                        text = "Create a local administrator account (offline PBKDF2-SHA256)",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.7f)
+                        color = CorexPalette.Silver
                     )
                 }
                 IconButton(
                     onClick = onToggleKeyboard,
                     modifier = Modifier.testTag("oobe_keyboard_toggle")
                 ) {
-                    Icon(Icons.Filled.Keyboard, contentDescription = "Toggle on-screen keyboard", tint = Color.White)
+                    Icon(Icons.Filled.Keyboard, contentDescription = "Toggle on-screen keyboard", tint = CorexPalette.PureWhite)
                 }
             }
 
-            Text("Choose profile picture", style = MaterialTheme.typography.labelLarge, color = Color.White)
+            Text("Choose profile picture", style = MaterialTheme.typography.labelLarge, color = CorexPalette.PureWhite)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -217,7 +438,7 @@ fun Win10OobeAccountSetupScreen(
                             .clickable { avatarIndex = i }
                             .border(
                                 width = if (avatarIndex == i) 2.5.dp else 0.dp,
-                                color = if (avatarIndex == i) Color(0xFF4CC2FF) else Color.Transparent
+                                color = if (avatarIndex == i) CorexPalette.ElectricCyan else Color.Transparent
                             )
                             .padding(2.dp)
                             .testTag("oobe_avatar_$i")
@@ -228,12 +449,12 @@ fun Win10OobeAccountSetupScreen(
             }
 
             val fieldColors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
-                focusedBorderColor = Color(0xFF4CC2FF),
-                unfocusedBorderColor = Color.White.copy(alpha = 0.4f),
-                focusedLabelColor = Color(0xFF4CC2FF),
-                unfocusedLabelColor = Color.White.copy(alpha = 0.7f)
+                focusedTextColor = CorexPalette.PureWhite,
+                unfocusedTextColor = CorexPalette.PureWhite,
+                focusedBorderColor = CorexPalette.ElectricCyan,
+                unfocusedBorderColor = CorexPalette.Silver.copy(alpha = 0.45f),
+                focusedLabelColor = CorexPalette.ElectricCyan,
+                unfocusedLabelColor = CorexPalette.Silver
             )
 
             OutlinedTextField(
@@ -305,10 +526,10 @@ fun Win10OobeAccountSetupScreen(
                     modifier = Modifier
                         .height(48.dp)
                         .testTag("oobe_create_account_submit"),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0078D7)),
+                    colors = ButtonDefaults.buttonColors(containerColor = CorexPalette.CoreBlue),
                     shape = MaterialTheme.shapes.small
                 ) {
-                    Text("Create Account & Enter Desktop", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text("Create Account & Enter COREX Desktop", color = CorexPalette.PureWhite, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -341,10 +562,24 @@ fun Win10LockScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.22f))
+                .background(CorexPalette.MidnightBlack.copy(alpha = 0.28f))
                 .safeDrawingPadding()
                 .padding(32.dp)
         ) {
+            Row(
+                modifier = Modifier.align(Alignment.TopStart),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CorexBrandMark(size = 20.dp)
+                Text(
+                    text = "COREX DESKTOP",
+                    style = MaterialTheme.typography.labelLarge,
+                    letterSpacing = 2.sp,
+                    color = CorexPalette.PureWhite.copy(alpha = 0.9f)
+                )
+            }
+
             Column(
                 modifier = Modifier.align(Alignment.BottomStart)
             ) {
@@ -352,24 +587,24 @@ fun Win10LockScreen(
                     text = timeText,
                     fontSize = 68.sp,
                     fontWeight = FontWeight.Light,
-                    color = Color.White
+                    color = CorexPalette.PureWhite
                 )
                 Text(
                     text = dateText,
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Normal,
-                    color = Color.White.copy(alpha = 0.92f)
+                    color = CorexPalette.PureWhite.copy(alpha = 0.92f)
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Filled.LockOpen, contentDescription = null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.LockOpen, contentDescription = null, tint = CorexPalette.ElectricCyan, modifier = Modifier.size(16.dp))
                     Text(
                         text = "Tap or click anywhere to sign in",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.85f)
+                        color = CorexPalette.PureWhite.copy(alpha = 0.88f)
                     )
                 }
             }
@@ -382,17 +617,17 @@ fun Win10LockScreen(
                 Icon(
                     imageVector = if (telemetry.wifiConnected) Icons.Filled.Wifi else Icons.Filled.WifiOff,
                     contentDescription = telemetry.networkLabel,
-                    tint = Color.White,
+                    tint = CorexPalette.PureWhite,
                     modifier = Modifier.size(22.dp)
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(
                         imageVector = if (telemetry.isCharging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
                         contentDescription = "Battery ${telemetry.batteryPercent}%",
-                        tint = Color.White,
+                        tint = CorexPalette.PureWhite,
                         modifier = Modifier.size(22.dp)
                     )
-                    Text("${telemetry.batteryPercent}%", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                    Text("${telemetry.batteryPercent}%", color = CorexPalette.PureWhite, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -436,7 +671,7 @@ fun Win10LoginScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.48f))
+                .background(CorexPalette.MidnightBlack.copy(alpha = 0.56f))
                 .safeDrawingPadding()
                 .padding(24.dp)
         ) {
@@ -444,7 +679,7 @@ fun Win10LoginScreen(
                 Column(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .widthIn(max = 340.dp),
+                        .widthIn(max = 350.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     UserAccountAvatar(avatarIndex = selected.avatarIndex, size = 104.dp)
@@ -452,7 +687,7 @@ fun Win10LoginScreen(
                     Text(
                         text = selected.displayName,
                         style = MaterialTheme.typography.headlineLarge,
-                        color = Color.White,
+                        color = CorexPalette.PureWhite,
                         fontWeight = FontWeight.Normal
                     )
                     Spacer(modifier = Modifier.height(18.dp))
@@ -464,7 +699,7 @@ fun Win10LoginScreen(
                         OutlinedTextField(
                             value = secretInput,
                             onValueChange = { secretInput = it },
-                            placeholder = { Text(if (usePin) "PIN" else "Password", color = Color.White.copy(alpha = 0.65f)) },
+                            placeholder = { Text(if (usePin) "PIN" else "Password", color = CorexPalette.Silver) },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(
@@ -475,12 +710,12 @@ fun Win10LoginScreen(
                                 onSignIn(selected.id, secretInput, usePin)
                             }),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White,
-                                focusedContainerColor = Color(0xCC1E1E1E),
-                                unfocusedContainerColor = Color(0xB31E1E1E),
-                                focusedBorderColor = Color(0xFF4CC2FF),
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.5f)
+                                focusedTextColor = CorexPalette.PureWhite,
+                                unfocusedTextColor = CorexPalette.PureWhite,
+                                focusedContainerColor = CorexPalette.MidnightSurface.copy(alpha = 0.88f),
+                                unfocusedContainerColor = CorexPalette.MidnightBlack.copy(alpha = 0.78f),
+                                focusedBorderColor = CorexPalette.ElectricCyan,
+                                unfocusedBorderColor = CorexPalette.Silver.copy(alpha = 0.5f)
                             ),
                             modifier = Modifier
                                 .weight(1f)
@@ -491,13 +726,13 @@ fun Win10LoginScreen(
                             onClick = { onSignIn(selected.id, secretInput, usePin) },
                             modifier = Modifier
                                 .size(54.dp)
-                                .background(Color(0xFF0078D7))
+                                .background(CorexPalette.CoreBlue)
                                 .testTag("login_submit_button")
                         ) {
                             Icon(
                                 Icons.AutoMirrored.Filled.ArrowForward,
                                 contentDescription = "Sign in",
-                                tint = Color.White
+                                tint = CorexPalette.PureWhite
                             )
                         }
                     }
@@ -516,14 +751,13 @@ fun Win10LoginScreen(
                         TextButton(onClick = { usePin = !usePin }) {
                             Text(
                                 text = if (usePin) "Sign-in options: Use Password instead" else "Sign-in options: Use PIN instead",
-                                color = Color.White.copy(alpha = 0.9f)
+                                color = CorexPalette.PureWhite.copy(alpha = 0.9f)
                             )
                         }
                     }
                 }
             }
 
-            // Switch User list (bottom-left, classic Windows 10 position)
             if (accountState.accounts.size > 1) {
                 Column(
                     modifier = Modifier.align(Alignment.BottomStart),
@@ -533,20 +767,19 @@ fun Win10LoginScreen(
                         val isSelected = acc.id == selected?.id
                         Row(
                             modifier = Modifier
-                                .background(if (isSelected) Color.White.copy(alpha = 0.22f) else Color.Transparent)
+                                .background(if (isSelected) CorexPalette.CoreBlue.copy(alpha = 0.35f) else Color.Transparent)
                                 .clickable { onSelectAccount(acc.id) }
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             UserAccountAvatar(avatarIndex = acc.avatarIndex, size = 32.dp)
-                            Text(acc.displayName, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                            Text(acc.displayName, color = CorexPalette.PureWhite, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
             }
 
-            // Bottom-right accessibility keyboard & lock/power buttons
             Row(
                 modifier = Modifier.align(Alignment.BottomEnd),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -555,13 +788,13 @@ fun Win10LoginScreen(
                     onClick = onToggleKeyboard,
                     modifier = Modifier.testTag("login_keyboard_button")
                 ) {
-                    Icon(Icons.Filled.Keyboard, contentDescription = "On-screen keyboard", tint = Color.White)
+                    Icon(Icons.Filled.Keyboard, contentDescription = "On-screen keyboard", tint = CorexPalette.PureWhite)
                 }
                 IconButton(
                     onClick = onBackToLock,
                     modifier = Modifier.testTag("login_power_button")
                 ) {
-                    Icon(Icons.Filled.PowerSettingsNew, contentDescription = "Return to lock screen", tint = Color.White)
+                    Icon(Icons.Filled.PowerSettingsNew, contentDescription = "Return to lock screen", tint = CorexPalette.PureWhite)
                 }
             }
         }

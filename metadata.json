@@ -1,6 +1,6 @@
 {
-  "name": "Aura Desktop OS",
-  "description": "Remote Ubuntu XFCE desktop client over secure noVNC WebSocket with session management, remote file transfer, and AI Linux assistant by Aura Community ACT.",
+  "name": "COREX Desktop",
+  "description": "COREX Desktop — The Core of Computing. A complete Windows 10-inspired desktop environment for Android with Mozilla GeckoView browser, real multi-window management, direct-touch desktop cursor, hardware keyboard shortcuts, and Android storage integration by Aura Community ACT.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

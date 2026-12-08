@@ -13,75 +13,48 @@ class PointerManager {
 
     fun restorePersistedState(
         enabled: Boolean,
-        mouseOnlyMode: Boolean,
-        showControlBall: Boolean,
-        expanded: Boolean,
-        xFraction: Float,
-        yFraction: Float
+        touchPointerModeEnabled: Boolean
     ) {
         _state.update { current ->
             current.copy(
-                enabled = enabled || mouseOnlyMode,
-                mouseOnlyMode = mouseOnlyMode,
-                showTouchpad = showControlBall || mouseOnlyMode,
-                controlBallExpanded = expanded,
-                controlBallXFraction = xFraction.coerceIn(0.02f, 0.94f),
-                controlBallYFraction = yFraction.coerceIn(0.04f, 0.84f)
+                enabled = enabled || touchPointerModeEnabled,
+                touchPointerModeEnabled = touchPointerModeEnabled
             )
         }
     }
 
     fun setEnabled(enabled: Boolean) {
         _state.update { current ->
-            // If disabling pointer while Mouse-Only Mode is active, also exit Mouse-Only Mode safely
-            val nextMouseOnly = if (!enabled) false else current.mouseOnlyMode
-            current.copy(enabled = enabled, mouseOnlyMode = nextMouseOnly)
-        }
-    }
-
-    fun setMouseOnlyMode(enabled: Boolean) {
-        _state.update { current ->
             current.copy(
-                mouseOnlyMode = enabled,
-                enabled = if (enabled) true else current.enabled,
-                showTouchpad = if (enabled) true else current.showTouchpad
+                enabled = enabled,
+                touchPointerModeEnabled = if (!enabled) false else current.touchPointerModeEnabled
             )
         }
     }
 
-    fun setShowTouchpad(show: Boolean) {
-        _state.update { it.copy(showTouchpad = show) }
-    }
-
-    fun setControlBallExpanded(expanded: Boolean) {
-        _state.update { it.copy(controlBallExpanded = expanded) }
-    }
-
-    fun toggleControlBallExpanded(): Boolean {
-        var next = false
-        _state.update {
-            next = !it.controlBallExpanded
-            it.copy(controlBallExpanded = next)
+    fun setTouchPointerModeEnabled(enabled: Boolean) {
+        _state.update { current ->
+            current.copy(
+                touchPointerModeEnabled = enabled,
+                enabled = if (enabled) true else current.enabled
+            )
         }
-        return next
     }
 
-    fun moveControlBallBy(
+    fun moveByRawDelta(
         dxPx: Float,
         dyPx: Float,
-        containerWidthPx: Float,
-        containerHeightPx: Float
+        maxWidthPx: Float,
+        maxHeightPx: Float
     ): Pair<Float, Float> {
-        val safeW = containerWidthPx.coerceAtLeast(1f)
-        val safeH = containerHeightPx.coerceAtLeast(1f)
-        var result = 0.88f to 0.72f
+        var nextPos = 0f to 0f
         _state.update { current ->
-            val nx = (current.controlBallXFraction + dxPx / safeW).coerceIn(0.02f, 0.92f)
-            val ny = (current.controlBallYFraction + dyPx / safeH).coerceIn(0.04f, 0.82f)
-            result = nx to ny
-            current.copy(controlBallXFraction = nx, controlBallYFraction = ny)
+            val nx = (current.xPx + dxPx).coerceIn(0f, (maxWidthPx - 2f).coerceAtLeast(1f))
+            val ny = (current.yPx + dyPx).coerceIn(0f, (maxHeightPx - 2f).coerceAtLeast(1f))
+            nextPos = nx to ny
+            current.copy(enabled = true, xPx = nx, yPx = ny, isHoveringExternalMouse = false)
         }
-        return result
+        return nextPos
     }
 
     fun moveBy(
@@ -89,16 +62,14 @@ class PointerManager {
         dyPx: Float,
         maxWidthPx: Float,
         maxHeightPx: Float,
-        sensitivity: Float = 1.55f
+        sensitivity: Float = 1.35f
     ): Pair<Float, Float> {
-        var nextPos = 0f to 0f
-        _state.update { current ->
-            val nx = (current.xPx + dxPx * sensitivity).coerceIn(0f, (maxWidthPx - 2f).coerceAtLeast(1f))
-            val ny = (current.yPx + dyPx * sensitivity).coerceIn(0f, (maxHeightPx - 2f).coerceAtLeast(1f))
-            nextPos = nx to ny
-            current.copy(xPx = nx, yPx = ny, isHoveringExternalMouse = false)
-        }
-        return nextPos
+        return moveByRawDelta(
+            dxPx = dxPx * sensitivity,
+            dyPx = dyPx * sensitivity,
+            maxWidthPx = maxWidthPx,
+            maxHeightPx = maxHeightPx
+        )
     }
 
     fun setAbsolutePosition(
@@ -122,36 +93,26 @@ class PointerManager {
         _state.update { it.copy(isPressed = pressed) }
     }
 
-    fun toggleDragLock(): Boolean {
-        var next = false
+    fun setDragging(dragging: Boolean) {
         _state.update {
-            next = !it.isDragLocked
             it.copy(
-                isDragLocked = next,
-                isPressed = next,
-                shape = if (next) CursorShape.MOVE else CursorShape.ARROW
+                isDragging = dragging,
+                isPressed = dragging,
+                shape = if (dragging) CursorShape.MOVE else CursorShape.ARROW
             )
         }
-        return next
     }
 
-    fun releaseDragLock() {
+    fun emitClickPulse(isRightClick: Boolean) {
         _state.update {
-            if (it.isDragLocked) it.copy(isDragLocked = false, isPressed = false, shape = CursorShape.ARROW)
-            else it
+            it.copy(
+                clickPulseId = System.nanoTime(),
+                clickPulseIsRight = isRightClick
+            )
         }
     }
 
     fun setShape(shape: CursorShape) {
         _state.update { it.copy(shape = shape) }
-    }
-
-    fun moveTouchpad(dxDp: Float, dyDp: Float) {
-        _state.update { current ->
-            current.copy(
-                touchpadX = (current.touchpadX + dxDp).coerceAtLeast(0f),
-                touchpadY = (current.touchpadY + dyDp).coerceAtLeast(0f)
-            )
-        }
     }
 }

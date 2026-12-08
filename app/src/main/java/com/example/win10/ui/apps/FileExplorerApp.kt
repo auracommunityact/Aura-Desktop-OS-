@@ -92,6 +92,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.win10.manager.FileSystemManager
 import com.example.win10.model.ClipboardOp
+import com.example.win10.model.ExplorerViewMode
 import com.example.win10.model.FileEntry
 import com.example.win10.model.FileSortField
 import com.example.win10.model.FileSourceKind
@@ -157,7 +158,9 @@ fun FileExplorerApp(
 
     var entries by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var isGridView by remember { mutableStateOf(false) }
+    var multiSelectMode by remember { mutableStateOf(false) }
+    var viewMode by remember { mutableStateOf(ExplorerViewMode.DETAILS) }
+    var showViewMenu by remember { mutableStateOf(false) }
     var sortField by remember { mutableStateOf(FileSortField.NAME) }
     var sortAscending by remember { mutableStateOf(true) }
     var showSortMenu by remember { mutableStateOf(false) }
@@ -387,10 +390,41 @@ fun FileExplorerApp(
             }
 
             ExplorerActionChip(
-                if (isGridView) Icons.AutoMirrored.Filled.ViewList else Icons.Filled.GridView,
-                if (isGridView) "Details" else "Grid"
+                Icons.Filled.GridView,
+                if (multiSelectMode) "Multi-Select: ON" else "Multi-Select"
             ) {
-                isGridView = !isGridView
+                multiSelectMode = !multiSelectMode
+                if (!multiSelectMode && selectedIds.size > 1) {
+                    selectedIds = selectedIds.take(1).toSet()
+                }
+            }
+            ExplorerActionChip(
+                Icons.AutoMirrored.Filled.ViewList,
+                if (selectedIds.size == entries.size && entries.isNotEmpty()) "Deselect All" else "Select All",
+                enabled = entries.isNotEmpty()
+            ) {
+                selectedIds = if (selectedIds.size == entries.size) emptySet() else entries.map { it.id }.toSet()
+            }
+
+            // View Mode Menu: Large Icons, Small Icons, List, Details
+            Box {
+                ExplorerActionChip(
+                    if (viewMode == ExplorerViewMode.LARGE_ICONS || viewMode == ExplorerViewMode.SMALL_ICONS) Icons.Filled.GridView else Icons.AutoMirrored.Filled.ViewList,
+                    "View: ${viewMode.label}"
+                ) {
+                    showViewMenu = true
+                }
+                DropdownMenu(expanded = showViewMenu, onDismissRequest = { showViewMenu = false }) {
+                    ExplorerViewMode.entries.forEach { mode ->
+                        DropdownMenuItem(
+                            text = { Text("${if (viewMode == mode) "✓ " else ""}${mode.label}") },
+                            onClick = {
+                                viewMode = mode
+                                showViewMenu = false
+                            }
+                        )
+                    }
+                }
             }
         }
 
@@ -597,9 +631,10 @@ fun FileExplorerApp(
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text("This folder is empty.", style = MaterialTheme.typography.bodyMedium, color = winColors.textSecondary)
                         }
-                    } else if (isGridView) {
+                    } else if (viewMode == ExplorerViewMode.LARGE_ICONS || viewMode == ExplorerViewMode.SMALL_ICONS) {
+                        val isLarge = viewMode == ExplorerViewMode.LARGE_ICONS
                         LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 114.dp),
+                            columns = GridCells.Adaptive(minSize = if (isLarge) 120.dp else 88.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -616,40 +651,45 @@ fun FileExplorerApp(
                                                     while (true) {
                                                         val ev = awaitPointerEvent()
                                                         if (ev.type == PointerEventType.Press && ev.buttons.isSecondaryPressed) {
-                                                            selectedIds = setOf(entry.id)
+                                                            if (entry.id !in selectedIds) selectedIds = setOf(entry.id)
                                                             contextMenuEntry = entry
                                                         }
                                                     }
                                                 }
                                             }
-                                            .pointerInput(entry.id, selected) {
+                                            .pointerInput(entry.id, selected, multiSelectMode) {
                                                 detectTapGestures(
                                                     onTap = {
-                                                        if (selected) openEntry(entry)
-                                                        else selectedIds = setOf(entry.id)
+                                                        if (multiSelectMode) {
+                                                            selectedIds = if (selected) selectedIds - entry.id else selectedIds + entry.id
+                                                        } else if (selected) {
+                                                            openEntry(entry)
+                                                        } else {
+                                                            selectedIds = setOf(entry.id)
+                                                        }
                                                     },
                                                     onDoubleTap = { openEntry(entry) },
                                                     onLongPress = {
-                                                        selectedIds = setOf(entry.id)
+                                                        if (entry.id !in selectedIds) selectedIds = setOf(entry.id)
                                                         contextMenuEntry = entry
                                                     }
                                                 )
                                             }
-                                            .padding(8.dp),
+                                            .padding(if (isLarge) 8.dp else 5.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
                                         Icon(
                                             fileEntryIcon(entry),
                                             contentDescription = entry.name,
                                             tint = fileEntryColor(entry, winColors.accentLight),
-                                            modifier = Modifier.size(34.dp)
+                                            modifier = Modifier.size(if (isLarge) 38.dp else 24.dp)
                                         )
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Text(
                                             entry.name,
-                                            style = MaterialTheme.typography.bodySmall,
+                                            style = if (isLarge) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelSmall,
                                             color = winColors.textPrimary,
-                                            maxLines = 2,
+                                            maxLines = if (isLarge) 2 else 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
@@ -691,27 +731,29 @@ fun FileExplorerApp(
                             }
                         }
                     } else {
-                        // Details Table Header (clickable to sort)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(winColors.windowSurface)
-                                .padding(horizontal = 8.dp, vertical = 5.dp)
-                        ) {
-                            TableSortHeader("Name", FileSortField.NAME, sortField, sortAscending, Modifier.weight(2.2f)) {
-                                if (sortField == FileSortField.NAME) sortAscending = !sortAscending else { sortField = FileSortField.NAME; sortAscending = true }
+                        // Details / Compact List Header
+                        if (viewMode == ExplorerViewMode.DETAILS) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(winColors.windowSurface)
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                            ) {
+                                TableSortHeader("Name", FileSortField.NAME, sortField, sortAscending, Modifier.weight(2.2f)) {
+                                    if (sortField == FileSortField.NAME) sortAscending = !sortAscending else { sortField = FileSortField.NAME; sortAscending = true }
+                                }
+                                TableSortHeader("Type", FileSortField.TYPE, sortField, sortAscending, Modifier.weight(0.95f)) {
+                                    if (sortField == FileSortField.TYPE) sortAscending = !sortAscending else { sortField = FileSortField.TYPE; sortAscending = true }
+                                }
+                                TableSortHeader("Size", FileSortField.SIZE, sortField, sortAscending, Modifier.weight(0.85f)) {
+                                    if (sortField == FileSortField.SIZE) sortAscending = !sortAscending else { sortField = FileSortField.SIZE; sortAscending = true }
+                                }
+                                TableSortHeader("Date modified", FileSortField.DATE, sortField, sortAscending, Modifier.weight(1.1f)) {
+                                    if (sortField == FileSortField.DATE) sortAscending = !sortAscending else { sortField = FileSortField.DATE; sortAscending = false }
+                                }
                             }
-                            TableSortHeader("Type", FileSortField.TYPE, sortField, sortAscending, Modifier.weight(0.95f)) {
-                                if (sortField == FileSortField.TYPE) sortAscending = !sortAscending else { sortField = FileSortField.TYPE; sortAscending = true }
-                            }
-                            TableSortHeader("Size", FileSortField.SIZE, sortField, sortAscending, Modifier.weight(0.85f)) {
-                                if (sortField == FileSortField.SIZE) sortAscending = !sortAscending else { sortField = FileSortField.SIZE; sortAscending = true }
-                            }
-                            TableSortHeader("Date modified", FileSortField.DATE, sortField, sortAscending, Modifier.weight(1.1f)) {
-                                if (sortField == FileSortField.DATE) sortAscending = !sortAscending else { sortField = FileSortField.DATE; sortAscending = false }
-                            }
+                            HorizontalDivider(color = winColors.divider)
                         }
-                        HorizontalDivider(color = winColors.divider)
                         LazyColumn(modifier = Modifier.fillMaxSize()) {
                             items(entries, key = { it.id }) { entry ->
                                 val selected = entry.id in selectedIds
@@ -730,26 +772,31 @@ fun FileExplorerApp(
                                                     while (true) {
                                                         val ev = awaitPointerEvent()
                                                         if (ev.type == PointerEventType.Press && ev.buttons.isSecondaryPressed) {
-                                                            selectedIds = setOf(entry.id)
+                                                            if (entry.id !in selectedIds) selectedIds = setOf(entry.id)
                                                             contextMenuEntry = entry
                                                         }
                                                     }
                                                 }
                                             }
-                                            .pointerInput(entry.id, selected) {
+                                            .pointerInput(entry.id, selected, multiSelectMode) {
                                                 detectTapGestures(
                                                     onTap = {
-                                                        if (selected) openEntry(entry)
-                                                        else selectedIds = setOf(entry.id)
+                                                        if (multiSelectMode) {
+                                                            selectedIds = if (selected) selectedIds - entry.id else selectedIds + entry.id
+                                                        } else if (selected) {
+                                                            openEntry(entry)
+                                                        } else {
+                                                            selectedIds = setOf(entry.id)
+                                                        }
                                                     },
                                                     onDoubleTap = { openEntry(entry) },
                                                     onLongPress = {
-                                                        selectedIds = setOf(entry.id)
+                                                        if (entry.id !in selectedIds) selectedIds = setOf(entry.id)
                                                         contextMenuEntry = entry
                                                     }
                                                 )
                                             }
-                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                            .padding(horizontal = 8.dp, vertical = if (viewMode == ExplorerViewMode.LIST) 4.dp else 6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Row(modifier = Modifier.weight(2.2f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

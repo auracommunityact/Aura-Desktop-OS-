@@ -1,16 +1,23 @@
 package com.example
 
+import com.example.win10.browser.CorexGeckoRuntime
 import com.example.win10.manager.AccountManager
 import com.example.win10.manager.ApplicationRegistry
+import com.example.win10.manager.CorexKeyboardShortcuts
+import com.example.win10.manager.CorexShortcutAction
+import com.example.win10.manager.CorexTouchGestureStateMachine
 import com.example.win10.manager.DesktopManager
 import com.example.win10.manager.FileSystemManager
+import com.example.win10.manager.PointerGestureAction
 import com.example.win10.manager.PointerManager
 import com.example.win10.manager.WindowManager
 import com.example.win10.model.CursorShape
 import com.example.win10.model.FileEntry
 import com.example.win10.model.FileSortField
 import com.example.win10.model.FileSourceKind
+import com.example.win10.model.PointerSettings
 import com.example.win10.model.ResizeEdge
+import com.example.win10.model.SearchEngine
 import com.example.win10.model.SnapMode
 import com.example.win10.model.WallpaperFitMode
 import com.example.win10.model.Win10AppId
@@ -18,6 +25,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -25,7 +33,7 @@ class Win10SimulatorUnitTest {
 
     @Test
     fun accountHashing_usesUniqueSaltAndVerifiesCorrectSecretOnly() {
-        val secret = "AuraWin10#2026"
+        val secret = "CorexDesktop#2026"
         val (hash1, salt1) = AccountManager.hashSecret(secret)
         val (hash2, salt2) = AccountManager.hashSecret(secret)
 
@@ -40,48 +48,199 @@ class Win10SimulatorUnitTest {
     }
 
     @Test
-    fun pointerManager_supportsMouseOnlyModeControlBallAndLiveMovement() {
+    fun pointerManager_supportsDirectTouchArrowCursorWithoutFloatingBall() {
         val pm = PointerManager()
         pm.restorePersistedState(
             enabled = false,
-            mouseOnlyMode = false,
-            showControlBall = false,
-            expanded = false,
-            xFraction = 0.85f,
-            yFraction = 0.70f
+            touchPointerModeEnabled = false
         )
         assertFalse(pm.state.value.enabled)
-        assertFalse(pm.state.value.mouseOnlyMode)
+        assertFalse(pm.state.value.touchPointerModeEnabled)
 
-        // Enabling Mouse-Only Mode automatically enables pointer and Floating Control Ball
-        pm.setMouseOnlyMode(true)
-        assertTrue(pm.state.value.mouseOnlyMode)
+        // Enabling Direct-Touch Desktop Cursor automatically enables cursor visibility
+        pm.setTouchPointerModeEnabled(true)
+        assertTrue(pm.state.value.touchPointerModeEnabled)
         assertTrue(pm.state.value.enabled)
-        assertTrue(pm.state.value.showTouchpad)
 
         // Moving pointer returns live clamped coordinates
         val (nx, ny) = pm.moveBy(dxPx = 50f, dyPx = -30f, maxWidthPx = 1920f, maxHeightPx = 1080f, sensitivity = 1.0f)
         assertEquals(pm.state.value.xPx, nx, 0.01f)
         assertEquals(pm.state.value.yPx, ny, 0.01f)
 
-        // Control Ball dragging clamps safely inside screen bounds
-        val (bx, by) = pm.moveControlBallBy(dxPx = 5000f, dyPx = -5000f, containerWidthPx = 1000f, containerHeightPx = 600f)
-        assertTrue(bx in 0.02f..0.92f)
-        assertTrue(by in 0.04f..0.82f)
-
-        // Drag-lock switches cursor shape to MOVE and back
-        assertTrue(pm.toggleDragLock())
+        // Dragging switches cursor shape to MOVE and back to ARROW
+        pm.setDragging(true)
+        assertTrue(pm.state.value.isDragging)
         assertEquals(CursorShape.MOVE, pm.state.value.shape)
-        assertFalse(pm.toggleDragLock())
+        pm.setDragging(false)
+        assertFalse(pm.state.value.isDragging)
         assertEquals(CursorShape.ARROW, pm.state.value.shape)
 
-        // Disabling pointer safely exits Mouse-Only Mode so user is never trapped
+        // Click pulse updates pulse state for left and right clicks
+        pm.emitClickPulse(isRightClick = true)
+        assertTrue(pm.state.value.clickPulseIsRight)
+        assertTrue(pm.state.value.clickPulseId > 0L)
+
+        // Disabling cursor safely exits direct-touch pointer mode
         pm.setEnabled(false)
-        assertFalse(pm.state.value.mouseOnlyMode)
+        assertFalse(pm.state.value.touchPointerModeEnabled)
     }
 
     @Test
-    fun windowManager_handlesMultiWindow8EdgeResizingSnapAndSessionMemory() {
+    fun touchGestureStateMachine_handlesAllSixDirectTouchCursorGestures() {
+        val sm = CorexTouchGestureStateMachine()
+        val settings = PointerSettings(
+            cursorSensitivity = 1.0f,
+            pointerSpeed = 1.0f,
+            pointerAcceleration = false,
+            gestureSensitivity = 1.0f,
+            scrollSpeed = 1.0f,
+            doubleClickSpeedMs = 320
+        )
+
+        // 1. 1-finger move -> moves cursor smoothly and emits NO click on release
+        assertTrue(sm.onPointerDown(1L, 100f, 100f, 1000L).isEmpty())
+        val moveActions = sm.onPointerMove(1L, 140f, 120f, 1020L, settings)
+        assertTrue(moveActions.any { it is PointerGestureAction.MoveCursor })
+        val upAfterMove = sm.onPointerUp(1L, 1050L, settings, remainingPressedCount = 0)
+        assertTrue("Lifting after moving cursor must NOT emit a click", upAfterMove.isEmpty())
+
+        // 2. Single tap -> LeftClick
+        sm.onPointerDown(2L, 200f, 200f, 2000L)
+        val firstTap = sm.onPointerUp(2L, 2080L, settings, remainingPressedCount = 0)
+        assertEquals(listOf(PointerGestureAction.LeftClick), firstTap)
+
+        // 3. Quick second tap within doubleClickSpeedMs -> DoubleClick
+        sm.onPointerDown(3L, 202f, 201f, 2180L)
+        val secondTap = sm.onPointerUp(3L, 2240L, settings, remainingPressedCount = 0)
+        assertEquals(listOf(PointerGestureAction.DoubleClick), secondTap)
+
+        // Tap separated by > doubleClickSpeedMs -> LeftClick again
+        sm.onPointerDown(4L, 202f, 201f, 2800L)
+        val slowTap = sm.onPointerUp(4L, 2860L, settings, remainingPressedCount = 0)
+        assertEquals(listOf(PointerGestureAction.LeftClick), slowTap)
+
+        // 4. Finger 1 held + Finger 2 quick tap -> RightClick (and lifting Finger 1 emits no click)
+        sm.onPointerDown(10L, 300f, 300f, 4000L)
+        sm.onPointerDown(11L, 420f, 310f, 4050L)
+        val rightClick = sm.onPointerUp(11L, 4120L, settings, remainingPressedCount = 1)
+        assertEquals(listOf(PointerGestureAction.RightClick), rightClick)
+        val liftPrimary = sm.onPointerUp(10L, 4200L, settings, remainingPressedCount = 0)
+        assertTrue(liftPrimary.isEmpty())
+
+        // 5. Finger 1 held + Finger 2 drag -> vertical & horizontal scrolling
+        sm.onPointerDown(20L, 300f, 300f, 5000L)
+        sm.onPointerDown(21L, 450f, 350f, 5040L)
+        val scrollUp = sm.onPointerMove(21L, 450f, 310f, 5080L, settings)
+        val upAction = scrollUp.filterIsInstance<PointerGestureAction.Scroll>().firstOrNull()
+        assertNotNull(upAction)
+        assertTrue("Upward drag (dy < 0) should produce positive vScrollSteps", upAction!!.vScrollSteps > 0f)
+
+        val scrollDown = sm.onPointerMove(21L, 450f, 370f, 5120L, settings)
+        val downAction = scrollDown.filterIsInstance<PointerGestureAction.Scroll>().firstOrNull()
+        assertNotNull(downAction)
+        assertTrue("Downward drag (dy > 0) should produce negative vScrollSteps", downAction!!.vScrollSteps < 0f)
+        sm.onPointerUp(21L, 5160L, settings, remainingPressedCount = 1)
+        sm.onPointerUp(20L, 5200L, settings, remainingPressedCount = 0)
+
+        // 6. Press-and-hold + move + lift -> DragStart, DragMove, DragEnd
+        sm.onPointerDown(30L, 150f, 150f, 6000L)
+        val holdStart = sm.onHoldTimeout(6400L)
+        assertEquals(listOf(PointerGestureAction.DragStart), holdStart)
+        assertTrue(sm.isDragging)
+        val dragMove = sm.onPointerMove(30L, 210f, 190f, 6450L, settings)
+        assertTrue(dragMove.any { it is PointerGestureAction.DragMove })
+        val dragEnd = sm.onPointerUp(30L, 6500L, settings, remainingPressedCount = 0)
+        assertEquals(listOf(PointerGestureAction.DragEnd), dragEnd)
+        assertFalse(sm.isDragging)
+    }
+
+    @Test
+    fun touchGestureStateMachine_scalesSensitivityAndAcceleration() {
+        val low = PointerSettings(cursorSensitivity = 0.5f, pointerSpeed = 1.0f, pointerAcceleration = false)
+        val high = PointerSettings(cursorSensitivity = 2.5f, pointerSpeed = 1.0f, pointerAcceleration = false)
+        val (dxLow, _) = CorexTouchGestureStateMachine.scaleDelta(10f, 0f, 16L, low)
+        val (dxHigh, _) = CorexTouchGestureStateMachine.scaleDelta(10f, 0f, 16L, high)
+        assertTrue("Higher sensitivity must produce larger cursor delta", dxHigh > dxLow * 4f)
+
+        val accel = PointerSettings(cursorSensitivity = 1.0f, pointerSpeed = 1.0f, pointerAcceleration = true)
+        val (slowDx, _) = CorexTouchGestureStateMachine.scaleDelta(2f, 0f, 20L, accel)
+        val (fastDx, _) = CorexTouchGestureStateMachine.scaleDelta(40f, 0f, 16L, accel)
+        val slowGain = slowDx / 2f
+        val fastGain = fastDx / 40f
+        assertTrue("Pointer acceleration should boost fast flicks relative to slow precision moves", fastGain > slowGain)
+    }
+
+    @Test
+    fun keyboardShortcuts_resolveAllCoreDesktopHotkeys() {
+        assertEquals(
+            CorexShortcutAction.ALT_TAB_NEXT,
+            CorexKeyboardShortcuts.resolveAction(CorexKeyboardShortcuts.CODE_TAB, false, true, false, false)
+        )
+        assertEquals(
+            CorexShortcutAction.ALT_TAB_PREV,
+            CorexKeyboardShortcuts.resolveAction(CorexKeyboardShortcuts.CODE_TAB, false, true, true, false)
+        )
+        assertEquals(
+            CorexShortcutAction.CLOSE_ACTIVE_WINDOW,
+            CorexKeyboardShortcuts.resolveAction(CorexKeyboardShortcuts.CODE_F4, false, true, false, false)
+        )
+        assertEquals(
+            CorexShortcutAction.OPEN_FILE_EXPLORER,
+            CorexKeyboardShortcuts.resolveAction(CorexKeyboardShortcuts.CODE_E, false, false, false, true)
+        )
+        assertEquals(
+            CorexShortcutAction.TOGGLE_SHOW_DESKTOP,
+            CorexKeyboardShortcuts.resolveAction(CorexKeyboardShortcuts.CODE_D, false, false, false, true)
+        )
+        assertEquals(
+            CorexShortcutAction.OPEN_RUN_DIALOG,
+            CorexKeyboardShortcuts.resolveAction(CorexKeyboardShortcuts.CODE_R, false, false, false, true)
+        )
+        assertEquals(
+            CorexShortcutAction.OPEN_TASK_MANAGER,
+            CorexKeyboardShortcuts.resolveAction(CorexKeyboardShortcuts.CODE_ESCAPE, true, false, true, false)
+        )
+        assertEquals(
+            CorexShortcutAction.TOGGLE_START_MENU,
+            CorexKeyboardShortcuts.resolveAction(CorexKeyboardShortcuts.CODE_META_LEFT, false, false, false, true)
+        )
+        assertEquals(
+            CorexShortcutAction.REFRESH_DESKTOP,
+            CorexKeyboardShortcuts.resolveAction(CorexKeyboardShortcuts.CODE_F5, false, false, false, false)
+        )
+        assertEquals(
+            CorexShortcutAction.TOGGLE_MAXIMIZE_ACTIVE,
+            CorexKeyboardShortcuts.resolveAction(CorexKeyboardShortcuts.CODE_F11, false, false, false, false)
+        )
+        assertEquals(
+            CorexShortcutAction.DISMISS_OVERLAYS,
+            CorexKeyboardShortcuts.resolveAction(CorexKeyboardShortcuts.CODE_ESCAPE, false, false, false, false)
+        )
+    }
+
+    @Test
+    fun geckoRuntimeHelpers_resolveUrlsAndFilenames() {
+        assertEquals(
+            "https://example.org",
+            CorexGeckoRuntime.resolveInputToUrl("example.org", SearchEngine.GOOGLE)
+        )
+        assertEquals(
+            "https://mozilla.org/en-US/",
+            CorexGeckoRuntime.resolveInputToUrl("https://mozilla.org/en-US/", SearchEngine.GOOGLE)
+        )
+        val searchUrl = CorexGeckoRuntime.resolveInputToUrl("corex desktop os", SearchEngine.DUCKDUCKGO)
+        assertTrue(searchUrl.startsWith(SearchEngine.DUCKDUCKGO.queryUrlPrefix))
+        assertTrue(searchUrl.contains("corex+desktop+os"))
+
+        assertEquals(
+            "corex_setup.apk",
+            CorexGeckoRuntime.extractFileNameFromDisposition("attachment; filename=\"corex_setup.apk\"")
+        )
+        assertNull(CorexGeckoRuntime.extractFileNameFromDisposition(null))
+    }
+
+    @Test
+    fun windowManager_handlesMultiWindow8EdgeResizingSnapShowDesktopAndSwitcher() {
         val wm = WindowManager()
         val w1 = wm.openApp(Win10AppId.NOTEPAD, workspaceWidthDp = 1200f, workspaceHeightDp = 700f)
         val w2 = wm.openApp(Win10AppId.VEYRA_BROWSER, workspaceWidthDp = 1200f, workspaceHeightDp = 700f)
@@ -89,6 +248,16 @@ class Win10SimulatorUnitTest {
         assertEquals(2, wm.windows.value.size)
         assertEquals(w2, wm.activeWindowId.value)
         assertTrue(wm.windows.value.first { it.id == w2 }.zIndex > wm.windows.value.first { it.id == w1 }.zIndex)
+
+        // Alt+Tab switcher ordering puts most recently focused window first
+        val switcherOrder = wm.orderedWindowsForSwitcher()
+        assertEquals(w2, switcherOrder.first().id)
+
+        // Win+D Show Desktop minimizes all, calling again restores them
+        wm.toggleShowDesktop()
+        assertTrue(wm.windows.value.all { it.isMinimized })
+        wm.toggleShowDesktop()
+        assertTrue(wm.windows.value.none { it.isMinimized })
 
         // Single-instance enforcement for Settings
         val s1 = wm.openApp(Win10AppId.SETTINGS, workspaceWidthDp = 1200f, workspaceHeightDp = 700f)
@@ -201,9 +370,11 @@ class Win10SimulatorUnitTest {
     @Test
     fun wallpaperFitModes_andApplicationRegistry_areComplete() {
         assertEquals(5, WallpaperFitMode.entries.size)
-        assertEquals(15, ApplicationRegistry.allApps.size)
+        assertEquals(16, ApplicationRegistry.allApps.size)
         assertEquals(Win10AppId.VEYRA_BROWSER, ApplicationRegistry.get(Win10AppId.VEYRA_BROWSER).appId)
-        assertTrue(ApplicationRegistry.search("veyra").any { it.appId == Win10AppId.VEYRA_BROWSER })
+        assertEquals(Win10AppId.TERMINAL, ApplicationRegistry.get(Win10AppId.TERMINAL).appId)
+        assertTrue(ApplicationRegistry.search("corex").any { it.appId == Win10AppId.VEYRA_BROWSER })
+        assertTrue(ApplicationRegistry.search("terminal").any { it.appId == Win10AppId.TERMINAL })
         assertTrue(ApplicationRegistry.search("explorer").any { it.appId == Win10AppId.FILE_EXPLORER })
         assertTrue(ApplicationRegistry.search("recycle").any { it.appId == Win10AppId.RECYCLE_BIN })
     }

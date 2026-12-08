@@ -110,9 +110,33 @@ class WindowManager {
         }
     }
 
+    private var showDesktopHiddenIds: Set<String> = emptySet()
+
     fun minimizeAll() {
         _windows.update { list -> list.map { it.copy(isMinimized = true) } }
         _activeWindowId.value = null
+    }
+
+    fun toggleShowDesktop() {
+        val visible = _windows.value.filter { !it.isMinimized }
+        if (visible.isNotEmpty()) {
+            showDesktopHiddenIds = visible.map { it.id }.toSet()
+            minimizeAll()
+        } else if (showDesktopHiddenIds.isNotEmpty()) {
+            val toRestore = showDesktopHiddenIds
+            showDesktopHiddenIds = emptySet()
+            _windows.update { list ->
+                list.map { if (it.id in toRestore) it.copy(isMinimized = false) else it }
+            }
+            _activeWindowId.value = _windows.value
+                .filter { !it.isMinimized }
+                .maxByOrNull { it.zIndex }
+                ?.id
+        }
+    }
+
+    fun orderedWindowsForSwitcher(): List<DesktopWindowState> {
+        return _windows.value.sortedByDescending { it.zIndex }
     }
 
     fun toggleMaximize(windowId: String) {

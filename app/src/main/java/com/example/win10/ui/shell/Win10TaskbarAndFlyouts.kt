@@ -261,8 +261,8 @@ fun Win10Taskbar(
             ) {
                 TrayIconButton(
                     icon = Icons.Filled.Mouse,
-                    contentDescription = "Toggle on-screen touchpad",
-                    tint = if (touchpadVisible) winColors.accentLight else winColors.textPrimary,
+                    contentDescription = "Toggle direct-touch desktop arrow cursor mode",
+                    tint = if (touchpadVisible) winColors.electricCyan else winColors.textPrimary,
                     onClick = onToggleTouchpad,
                     testTag = "tray_touchpad_toggle"
                 )
@@ -468,7 +468,7 @@ fun Win10StartMenuFlyout(
                 ) {
                     PowerRow(Icons.Filled.Lock, "Lock") { showPowerOptions = false; onLock() }
                     PowerRow(Icons.Filled.PowerSettingsNew, "Sign out") { showPowerOptions = false; onSignOut() }
-                    PowerRow(Icons.Filled.RestartAlt, "Restart Simulator") { showPowerOptions = false; onRestart() }
+                    PowerRow(Icons.Filled.RestartAlt, "Restart COREX Desktop") { showPowerOptions = false; onRestart() }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
             }
