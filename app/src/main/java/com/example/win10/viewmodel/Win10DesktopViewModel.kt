@@ -26,6 +26,7 @@ import com.example.win10.model.DownloadStatus
 import com.example.win10.model.HistoryEntry
 import com.example.win10.model.PointerSettings
 import com.example.win10.model.SearchEngine
+import com.example.win10.model.TouchpadSettings
 import com.example.win10.model.WallpaperFitMode
 import com.example.win10.model.Win10AppId
 import com.example.win10.model.Win10Wallpaper
@@ -122,6 +123,9 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
 
     private val _stagedWallpaperUri = MutableStateFlow<String?>(null)
     val stagedWallpaperUri: StateFlow<String?> = _stagedWallpaperUri.asStateFlow()
+
+    private val _fullScreenTouchpadActive = MutableStateFlow(false)
+    val fullScreenTouchpadActive: StateFlow<Boolean> = _fullScreenTouchpadActive.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -514,6 +518,44 @@ class Win10DesktopViewModel(application: Application) : AndroidViewModel(applica
             }
         }
         showToast("Mouse pointer, gesture & scroll settings restored to defaults")
+    }
+
+    fun enterFullScreenTouchpad() {
+        // Ensure desktop cursor is visible while preserving every open window, session, and app state
+        pointerManager.setEnabled(true)
+        keyboardManager.hide()
+        _fullScreenTouchpadActive.value = true
+    }
+
+    fun exitFullScreenTouchpad() {
+        // Cleanly release any active drag visual state without modifying open windows or app sessions
+        if (pointerManager.state.value.isDragging) {
+            pointerManager.setDragging(false)
+        }
+        pointerManager.setPressed(false)
+        _fullScreenTouchpadActive.value = false
+    }
+
+    fun toggleFullScreenTouchpad() {
+        if (_fullScreenTouchpadActive.value) exitFullScreenTouchpad() else enterFullScreenTouchpad()
+    }
+
+    fun updateTouchpadSettings(transform: (TouchpadSettings) -> TouchpadSettings) {
+        viewModelScope.launch {
+            themeManager.update { current ->
+                current.copy(touchpadSettings = transform(current.touchpadSettings))
+            }
+        }
+    }
+
+    fun restoreDefaultTouchpadSettings() {
+        val defaults = TouchpadSettings()
+        viewModelScope.launch {
+            themeManager.update { current ->
+                current.copy(touchpadSettings = defaults)
+            }
+        }
+        showToast("Full-Screen Virtual Touchpad settings restored to defaults")
     }
 
     fun setDesktopIconSize(preset: DesktopIconSizePreset, customScale: Float? = null) {

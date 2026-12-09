@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -44,10 +45,12 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +62,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -79,13 +83,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.win10.manager.CorexFullScreenTouchpadEngine
 import com.example.win10.manager.CorexHardwareKeyBus
 import com.example.win10.manager.CorexKeyboardShortcuts
 import com.example.win10.manager.CorexShortcutAction
 import com.example.win10.manager.CorexTouchGestureStateMachine
 import com.example.win10.manager.DesktopManager
 import com.example.win10.manager.PointerGestureAction
+import com.example.win10.manager.TouchpadGestureAction
 import com.example.win10.model.ActiveFlyout
 import com.example.win10.model.CursorShape
 import com.example.win10.model.DesktopIconSizePreset
@@ -133,13 +142,40 @@ fun Win10SimulatorRoot(
     val telemetry by viewModel.notificationManager.telemetry.collectAsState()
     val keyboardState by viewModel.keyboardManager.state.collectAsState()
     val bootCompleted by viewModel.bootCompleted.collectAsState()
+    val fullScreenTouchpadActive by viewModel.fullScreenTouchpadActive.collectAsState()
 
-    // Apply requested screen orientation preference
-    LaunchedEffect(personalization.orientationPref) {
-        activity?.requestedOrientation = when (personalization.orientationPref) {
-            ScreenOrientationPref.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            ScreenOrientationPref.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            ScreenOrientationPref.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    // Apply requested screen orientation preference; allow both portrait & landscape during Full-Screen Touchpad
+    // and restore the exact previous orientation preference when exiting touchpad mode.
+    LaunchedEffect(personalization.orientationPref, fullScreenTouchpadActive) {
+        activity?.requestedOrientation = if (fullScreenTouchpadActive) {
+            ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        } else {
+            when (personalization.orientationPref) {
+                ScreenOrientationPref.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                ScreenOrientationPref.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                ScreenOrientationPref.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+    }
+
+    // Keep screen awake & apply full immersive system bar hiding while Full-Screen Virtual Touchpad is active,
+    // restoring exact previous window flags and system bars immediately upon exit.
+    DisposableEffect(fullScreenTouchpadActive, activity) {
+        val win = activity?.window
+        if (fullScreenTouchpadActive && win != null) {
+            win.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            val controller = WindowCompat.getInsetsController(win, win.decorView)
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            if (fullScreenTouchpadActive && win != null) {
+                win.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                val controller = WindowCompat.getInsetsController(win, win.decorView)
+                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.show(WindowInsetsCompat.Type.navigationBars())
+                controller.hide(WindowInsetsCompat.Type.statusBars())
+            }
         }
     }
 
@@ -223,19 +259,21 @@ fun Win10SimulatorRoot(
                 }
             }
 
-            // Virtual keyboard lives ABOVE the desktop touch-pointer layer so typing stays instant when explicitly opened
-            Win10VirtualKeyboardOverlay(
-                state = keyboardState,
-                keyboardManager = viewModel.keyboardManager,
-                onWinKeyPressed = {
-                    if (accountState.phase == DesktopSessionPhase.DESKTOP) {
-                        viewModel.taskbarManager.toggleFlyout(ActiveFlyout.START_MENU)
-                    }
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = if (accountState.phase == DesktopSessionPhase.DESKTOP) 54.dp else 14.dp)
-            )
+            // Virtual keyboard lives ABOVE the desktop touch-pointer layer (hidden while Full-Screen Touchpad is active)
+            if (!fullScreenTouchpadActive) {
+                Win10VirtualKeyboardOverlay(
+                    state = keyboardState,
+                    keyboardManager = viewModel.keyboardManager,
+                    onWinKeyPressed = {
+                        if (accountState.phase == DesktopSessionPhase.DESKTOP) {
+                            viewModel.taskbarManager.toggleFlyout(ActiveFlyout.START_MENU)
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = if (accountState.phase == DesktopSessionPhase.DESKTOP) 54.dp else 14.dp)
+                )
+            }
         }
     }
 }
@@ -270,6 +308,7 @@ private fun Win10ActiveDesktopShell(
     val altTabVisible by viewModel.altTabVisible.collectAsState()
     val altTabSelectedIndex by viewModel.altTabSelectedIndex.collectAsState()
     val runDialogVisible by viewModel.runDialogVisible.collectAsState()
+    val fullScreenTouchpadActive by viewModel.fullScreenTouchpadActive.collectAsState()
 
     var pendingImportDest by remember { mutableStateOf("Documents") }
     var searchMatchingFiles by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
@@ -378,13 +417,15 @@ private fun Win10ActiveDesktopShell(
     }
 
     BackHandler(
-        enabled = activeFlyout != ActiveFlyout.NONE ||
+        enabled = fullScreenTouchpadActive ||
+            activeFlyout != ActiveFlyout.NONE ||
             contextMenu.visible ||
             keyboardState.isVisible ||
             altTabVisible ||
             runDialogVisible
     ) {
         when {
+            fullScreenTouchpadActive -> viewModel.exitFullScreenTouchpad()
             altTabVisible -> viewModel.dismissAltTab()
             runDialogVisible -> viewModel.closeRunDialog()
             keyboardState.isVisible -> viewModel.keyboardManager.hide()
@@ -396,16 +437,37 @@ private fun Win10ActiveDesktopShell(
     var desktopOriginInView by remember { mutableStateOf(Offset.Zero) }
     val latestOrigin by rememberUpdatedState(desktopOriginInView)
     val latestPointerSettings by rememberUpdatedState(personalization.pointerSettings)
+    val latestTouchpadSettings by rememberUpdatedState(personalization.touchpadSettings)
     val latestIcons by rememberUpdatedState(desktopIcons)
     val latestIconScale by rememberUpdatedState(iconScale)
 
     val gestureMachine = remember { CorexTouchGestureStateMachine() }
+    val touchpadEngine = remember { CorexFullScreenTouchpadEngine() }
     var dragDownTimeMs by remember { mutableLongStateOf(0L) }
     var holdTimerJob by remember { mutableStateOf<Job?>(null) }
+    var touchpadHoldTimerJob by remember { mutableStateOf<Job?>(null) }
+
+    // Full-Screen Touchpad control hit-rects & visual press states
+    var exitButtonRect by remember { mutableStateOf(Rect.Zero) }
+    var leftButtonRect by remember { mutableStateOf(Rect.Zero) }
+    var rightButtonRect by remember { mutableStateOf(Rect.Zero) }
+    val latestExitRect by rememberUpdatedState(exitButtonRect)
+    val latestLeftBtnRect by rememberUpdatedState(leftButtonRect)
+    val latestRightBtnRect by rememberUpdatedState(rightButtonRect)
+
+    var touchpadExitPressed by remember { mutableStateOf(false) }
+    var touchpadLeftPressed by remember { mutableStateOf(false) }
+    var touchpadRightPressed by remember { mutableStateOf(false) }
+    var touchpadActiveTouches by remember { mutableStateOf<List<Offset>>(emptyList()) }
+    var touchpadGestureBadge by remember { mutableStateOf("Ready") }
+
+    var prevViewportWidthPx by remember { mutableFloatStateOf(0f) }
+    var prevViewportHeightPx by remember { mutableFloatStateOf(0f) }
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
+            .then(if (fullScreenTouchpadActive) Modifier.systemGestureExclusion() else Modifier)
             .onGloballyPositioned { coords ->
                 desktopOriginInView = coords.positionInRoot()
             }
@@ -437,6 +499,22 @@ private fun Win10ActiveDesktopShell(
         val fullHeightPx = with(density) { maxHeight.toPx() }
         val latestWidthPx by rememberUpdatedState(fullWidthPx)
         val latestHeightPx by rememberUpdatedState(fullHeightPx)
+
+        // Proportionally remap desktop pointer across orientation & viewport changes
+        LaunchedEffect(fullWidthPx, fullHeightPx) {
+            if (prevViewportWidthPx > 1f && prevViewportHeightPx > 1f &&
+                (prevViewportWidthPx != fullWidthPx || prevViewportHeightPx != fullHeightPx)
+            ) {
+                viewModel.pointerManager.remapForViewportResize(
+                    oldWidthPx = prevViewportWidthPx,
+                    oldHeightPx = prevViewportHeightPx,
+                    newWidthPx = fullWidthPx,
+                    newHeightPx = fullHeightPx
+                )
+            }
+            prevViewportWidthPx = fullWidthPx
+            prevViewportHeightPx = fullHeightPx
+        }
 
         val taskbarHeightDp = if (personalization.taskbarCompact) 40f else 46f
         val workspaceWidthDp = maxWidth.value
@@ -560,12 +638,295 @@ private fun Win10ActiveDesktopShell(
             }
         }
 
+        fun executeTouchpadActions(actions: List<TouchpadGestureAction>) {
+            actions.forEach { action ->
+                when (action) {
+                    is TouchpadGestureAction.MoveCursor -> {
+                        touchpadGestureBadge = "Moving"
+                        val (nx, ny) = viewModel.pointerManager.moveByRawDelta(
+                            dxPx = action.dxPx,
+                            dyPx = action.dyPx,
+                            maxWidthPx = latestWidthPx,
+                            maxHeightPx = latestHeightPx
+                        )
+                        dispatchMouseHoverMove(targetView, latestOrigin.x + nx, latestOrigin.y + ny)
+                    }
+
+                    TouchpadGestureAction.LeftClick -> {
+                        touchpadGestureBadge = "Left Click"
+                        executeGestureActions(listOf(PointerGestureAction.LeftClick))
+                    }
+
+                    is TouchpadGestureAction.DoubleClick -> {
+                        touchpadGestureBadge = "Double Click"
+                        if (action.dispatchFullPair) {
+                            val st = viewModel.pointerManager.state.value
+                            val vx = latestOrigin.x + st.xPx
+                            val vy = latestOrigin.y + st.yPx
+                            viewModel.pointerManager.setPressed(true)
+                            viewModel.pointerManager.emitClickPulse(isRightClick = false)
+                            dispatchMouseDoubleClick(targetView, vx, vy) {
+                                viewModel.pointerManager.setPressed(false)
+                            }
+                        } else {
+                            executeGestureActions(listOf(PointerGestureAction.DoubleClick))
+                        }
+                    }
+
+                    TouchpadGestureAction.RightClick -> {
+                        touchpadGestureBadge = "Right Click"
+                        executeGestureActions(listOf(PointerGestureAction.RightClick))
+                    }
+
+                    is TouchpadGestureAction.Scroll -> {
+                        touchpadGestureBadge = if (kotlin.math.abs(action.hScrollSteps) > kotlin.math.abs(action.vScrollSteps)) {
+                            "H-Scroll"
+                        } else {
+                            "Scroll"
+                        }
+                        executeGestureActions(listOf(PointerGestureAction.Scroll(action.vScrollSteps, action.hScrollSteps)))
+                    }
+
+                    TouchpadGestureAction.DragStart -> {
+                        touchpadGestureBadge = "Dragging"
+                        executeGestureActions(listOf(PointerGestureAction.DragStart))
+                    }
+
+                    is TouchpadGestureAction.DragMove -> {
+                        touchpadGestureBadge = "Dragging"
+                        executeGestureActions(listOf(PointerGestureAction.DragMove(action.dxPx, action.dyPx)))
+                    }
+
+                    TouchpadGestureAction.DragEnd -> {
+                        touchpadGestureBadge = "Ready"
+                        executeGestureActions(listOf(PointerGestureAction.DragEnd))
+                    }
+
+                    is TouchpadGestureAction.PinchZoom -> {
+                        touchpadGestureBadge = if (action.scaleFactor > 1f) "Zoom In" else "Zoom Out"
+                        val st = viewModel.pointerManager.state.value
+                        viewModel.pointerManager.emitPinchZoom(action.scaleFactor)
+                        val wheelDelta = ((action.scaleFactor - 1f) * 8f).coerceIn(-3f, 3f)
+                        dispatchMouseCtrlWheelZoom(targetView, latestOrigin.x + st.xPx, latestOrigin.y + st.yPx, wheelDelta)
+                    }
+                }
+            }
+        }
+
+        // Guarantee clean release of touch listeners, timers, and drag state whenever exiting Full-Screen Touchpad
+        DisposableEffect(fullScreenTouchpadActive) {
+            onDispose {
+                if (fullScreenTouchpadActive) {
+                    touchpadHoldTimerJob?.cancel()
+                    val cleanup = touchpadEngine.reset()
+                    if (cleanup.isNotEmpty()) executeTouchpadActions(cleanup)
+                    if (dragDownTimeMs > 0L) {
+                        executeGestureActions(listOf(PointerGestureAction.DragEnd))
+                    }
+                    touchpadExitPressed = false
+                    touchpadLeftPressed = false
+                    touchpadRightPressed = false
+                    touchpadActiveTouches = emptyList()
+                    touchpadGestureBadge = "Ready"
+                }
+            }
+        }
+
+        // Parent shell wrapper holding BOTH the intact COREX Desktop AND the Full-Screen Touchpad Layer.
+        // Intercepting PointerType.Touch at this parent on PointerEventPass.Initial guarantees that:
+        // 1) Raw finger touches drive ONLY the Full-Screen Virtual Touchpad engine.
+        // 2) Synthesized TOOL_TYPE_MOUSE events flow straight through to the REAL COREX desktop below!
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(fullScreenTouchpadActive) {
+                    if (!fullScreenTouchpadActive) {
+                        touchpadHoldTimerJob?.cancel()
+                        touchpadEngine.reset()
+                        touchpadActiveTouches = emptyList()
+                        touchpadExitPressed = false
+                        touchpadLeftPressed = false
+                        touchpadRightPressed = false
+                        touchpadGestureBadge = "Ready"
+                        return@pointerInput
+                    }
+                    var exitPointerId: Long? = null
+                    var leftBtnPointerId: Long? = null
+                    var rightBtnPointerId: Long? = null
+
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val touchChanges = event.changes.filter { it.type == PointerType.Touch }
+                            if (touchChanges.isEmpty()) continue
+
+                            val nowMs = SystemClock.uptimeMillis()
+                            val tpSettings = latestTouchpadSettings
+                            val accelOn = latestPointerSettings.pointerAcceleration
+
+                            // Update live visual finger touch halos on touchpad canvas
+                            touchpadActiveTouches = touchChanges
+                                .filter { it.pressed && it.id.value != exitPointerId && it.id.value != leftBtnPointerId && it.id.value != rightBtnPointerId }
+                                .map { it.position }
+
+                            touchChanges.forEach { change ->
+                                change.consume()
+                                val pid = change.id.value
+                                val rootPos = Offset(latestOrigin.x + change.position.x, latestOrigin.y + change.position.y)
+
+                                when {
+                                    change.changedToDownIgnoreConsumed() -> {
+                                        when {
+                                            exitPointerId == null && latestExitRect.contains(rootPos) -> {
+                                                exitPointerId = pid
+                                                touchpadExitPressed = true
+                                            }
+                                            leftBtnPointerId == null && tpSettings.showClickButtons && latestLeftBtnRect.contains(rootPos) -> {
+                                                leftBtnPointerId = pid
+                                                touchpadLeftPressed = true
+                                                touchpadGestureBadge = "Left Click"
+                                                // Start real mouse press at current cursor so thumb-hold + slide drags smoothly!
+                                                val st = viewModel.pointerManager.state.value
+                                                viewModel.pointerManager.setPressed(true)
+                                                viewModel.pointerManager.emitClickPulse(isRightClick = false)
+                                                dragDownTimeMs = SystemClock.uptimeMillis()
+                                                dispatchMouseMotionEvent(
+                                                    targetView = targetView,
+                                                    downTime = dragDownTimeMs,
+                                                    action = MotionEvent.ACTION_DOWN,
+                                                    x = latestOrigin.x + st.xPx,
+                                                    y = latestOrigin.y + st.yPx,
+                                                    buttonState = MotionEvent.BUTTON_PRIMARY
+                                                )
+                                            }
+                                            rightBtnPointerId == null && tpSettings.showClickButtons && latestRightBtnRect.contains(rootPos) -> {
+                                                rightBtnPointerId = pid
+                                                touchpadRightPressed = true
+                                            }
+                                            else -> {
+                                                val actions = touchpadEngine.onPointerDown(
+                                                    pointerId = pid,
+                                                    x = change.position.x,
+                                                    y = change.position.y,
+                                                    timeMs = nowMs,
+                                                    settings = tpSettings,
+                                                    buttonDragActive = leftBtnPointerId != null
+                                                )
+                                                executeTouchpadActions(actions)
+                                                if (touchpadEngine.isWaitingForDoubleTapHold && tpSettings.dragAndDropGestureEnabled) {
+                                                    touchpadHoldTimerJob?.cancel()
+                                                    val waitMs = touchpadEngine.doubleTapHoldWaitMs + 10L
+                                                    touchpadHoldTimerJob = scope.launch {
+                                                        delay(waitMs)
+                                                        val holdActions = touchpadEngine.onDoubleTapHoldTimeout(
+                                                            SystemClock.uptimeMillis(),
+                                                            latestTouchpadSettings
+                                                        )
+                                                        if (holdActions.isNotEmpty()) {
+                                                            executeTouchpadActions(holdActions)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    change.changedToUpIgnoreConsumed() -> {
+                                        when (pid) {
+                                            exitPointerId -> {
+                                                exitPointerId = null
+                                                touchpadExitPressed = false
+                                                if (latestExitRect.contains(rootPos)) {
+                                                    touchpadHoldTimerJob?.cancel()
+                                                    val cleanup = touchpadEngine.reset()
+                                                    if (cleanup.isNotEmpty()) executeTouchpadActions(cleanup)
+                                                    if (dragDownTimeMs > 0L) {
+                                                        executeGestureActions(listOf(PointerGestureAction.DragEnd))
+                                                    }
+                                                    viewModel.exitFullScreenTouchpad()
+                                                }
+                                            }
+                                            leftBtnPointerId -> {
+                                                leftBtnPointerId = null
+                                                touchpadLeftPressed = false
+                                                if (dragDownTimeMs > 0L) {
+                                                    val st = viewModel.pointerManager.state.value
+                                                    dispatchMouseMotionEvent(
+                                                        targetView = targetView,
+                                                        downTime = dragDownTimeMs,
+                                                        action = MotionEvent.ACTION_UP,
+                                                        x = latestOrigin.x + st.xPx,
+                                                        y = latestOrigin.y + st.yPx,
+                                                        buttonState = 0
+                                                    )
+                                                    dragDownTimeMs = 0L
+                                                }
+                                                viewModel.pointerManager.setDragging(false)
+                                                viewModel.pointerManager.setPressed(false)
+                                                touchpadGestureBadge = "Ready"
+                                            }
+                                            rightBtnPointerId -> {
+                                                rightBtnPointerId = null
+                                                touchpadRightPressed = false
+                                                if (latestRightBtnRect.contains(rootPos)) {
+                                                    executeTouchpadActions(listOf(TouchpadGestureAction.RightClick))
+                                                }
+                                            }
+                                            else -> {
+                                                touchpadHoldTimerJob?.cancel()
+                                                val actions = touchpadEngine.onPointerUp(
+                                                    pointerId = pid,
+                                                    timeMs = nowMs,
+                                                    settings = tpSettings,
+                                                    buttonDragActive = leftBtnPointerId != null
+                                                )
+                                                executeTouchpadActions(actions)
+                                                if (touchChanges.none { it.pressed }) {
+                                                    touchpadActiveTouches = emptyList()
+                                                    if (!touchpadEngine.isDragging && leftBtnPointerId == null) {
+                                                        touchpadGestureBadge = "Ready"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    change.pressed -> {
+                                        if (pid == exitPointerId) {
+                                            touchpadExitPressed = latestExitRect.contains(rootPos)
+                                        } else if (pid == rightBtnPointerId) {
+                                            touchpadRightPressed = latestRightBtnRect.contains(rootPos)
+                                        } else if (pid != leftBtnPointerId) {
+                                            val actions = touchpadEngine.onPointerMove(
+                                                pointerId = pid,
+                                                x = change.position.x,
+                                                y = change.position.y,
+                                                timeMs = nowMs,
+                                                settings = tpSettings,
+                                                accelerationEnabled = accelOn,
+                                                buttonDragActive = leftBtnPointerId != null
+                                            )
+                                            if (!touchpadEngine.isWaitingForDoubleTapHold) {
+                                                touchpadHoldTimerJob?.cancel()
+                                            }
+                                            if (leftBtnPointerId != null && actions.any { it is TouchpadGestureAction.DragMove }) {
+                                                viewModel.pointerManager.setDragging(true)
+                                            }
+                                            executeTouchpadActions(actions)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        ) {
         // Simulated Desktop + Taskbar layer with Direct-Touch Desktop Arrow Cursor Gesture Interceptor
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(pointerState.touchPointerModeEnabled) {
-                    if (!pointerState.touchPointerModeEnabled) {
+                .pointerInput(pointerState.touchPointerModeEnabled, fullScreenTouchpadActive) {
+                    if (!pointerState.touchPointerModeEnabled || fullScreenTouchpadActive) {
                         holdTimerJob?.cancel()
                         gestureMachine.reset()
                         return@pointerInput
@@ -1265,6 +1626,7 @@ private fun Win10ActiveDesktopShell(
                 telemetry = telemetry,
                 unreadNotificationCount = notifications.count { !it.isRead },
                 touchpadVisible = pointerState.touchPointerModeEnabled,
+                fullScreenTouchpadActive = fullScreenTouchpadActive,
                 keyboardVisible = keyboardState.isVisible,
                 onStartClick = { viewModel.taskbarManager.toggleFlyout(ActiveFlyout.START_MENU) },
                 onSearchClick = { viewModel.taskbarManager.toggleFlyout(ActiveFlyout.SEARCH) },
@@ -1275,6 +1637,7 @@ private fun Win10ActiveDesktopShell(
                     viewModel.windowManager.toggleMinimizeFromTaskbar(winId)
                 },
                 onToggleTouchpad = { viewModel.toggleTouchPointerMode() },
+                onOpenFullScreenTouchpad = { viewModel.enterFullScreenTouchpad() },
                 onToggleKeyboard = { viewModel.keyboardManager.toggleVisibility() },
                 onNetworkClick = { viewModel.taskbarManager.toggleFlyout(ActiveFlyout.NETWORK) },
                 onVolumeClick = { viewModel.taskbarManager.toggleFlyout(ActiveFlyout.VOLUME) },
@@ -1290,7 +1653,25 @@ private fun Win10ActiveDesktopShell(
             )
         }
 
-        // Pure Real Desktop Arrow Cursor Overlay (1%–100% size, 14 shapes, color, outline, shadow)
+        // Dedicated 100% Opaque Full-Screen Virtual Touchpad Surface (replaces visible desktop completely
+        // while keeping every open window, session, and app mounted and interactive beneath it)
+        if (fullScreenTouchpadActive) {
+            CorexFullScreenTouchpadOverlay(
+                pointerState = pointerState,
+                touchpadSettings = personalization.touchpadSettings,
+                activeTouchPoints = touchpadActiveTouches,
+                activeGestureBadge = touchpadGestureBadge,
+                leftButtonPressed = touchpadLeftPressed,
+                rightButtonPressed = touchpadRightPressed,
+                exitButtonPressed = touchpadExitPressed,
+                onExitBoundsChanged = { exitButtonRect = it },
+                onLeftButtonBoundsChanged = { leftButtonRect = it },
+                onRightButtonBoundsChanged = { rightButtonRect = it }
+            )
+        }
+        }
+
+        // Pure Real Desktop Arrow Cursor Overlay (always rendered ABOVE both Desktop and Full-Screen Touchpad)
         Win10PointerOverlay(
             pointer = pointerState,
             pointerSettings = personalization.pointerSettings,

@@ -647,3 +647,61 @@ internal fun dispatchMouseScroll(
         }
     }
 }
+
+internal fun dispatchMouseDoubleClick(
+    targetView: View,
+    x: Float,
+    y: Float,
+    onDone: () -> Unit = {}
+) {
+    dispatchMouseClick(targetView, x, y) {
+        targetView.postDelayed({
+            dispatchMouseClick(targetView, x, y, onDone)
+        }, 42L)
+    }
+}
+
+internal fun dispatchMouseCtrlWheelZoom(
+    targetView: View,
+    x: Float,
+    y: Float,
+    zoomDelta: Float
+) {
+    targetView.post {
+        val now = SystemClock.uptimeMillis()
+        val props = arrayOf(
+            MotionEvent.PointerProperties().apply {
+                id = 0
+                toolType = MotionEvent.TOOL_TYPE_MOUSE
+            }
+        )
+        val coords = arrayOf(
+            MotionEvent.PointerCoords().apply {
+                this.x = x
+                this.y = y
+                setAxisValue(MotionEvent.AXIS_VSCROLL, zoomDelta)
+            }
+        )
+        val ev = MotionEvent.obtain(
+            now,
+            now,
+            MotionEvent.ACTION_SCROLL,
+            1,
+            props,
+            coords,
+            android.view.KeyEvent.META_CTRL_ON,
+            0,
+            1f,
+            1f,
+            0,
+            0,
+            InputDevice.SOURCE_MOUSE,
+            0
+        )
+        try {
+            targetView.dispatchGenericMotionEvent(ev)
+        } finally {
+            ev.recycle()
+        }
+    }
+}

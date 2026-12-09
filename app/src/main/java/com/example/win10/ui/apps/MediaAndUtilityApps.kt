@@ -98,6 +98,12 @@ fun PhotosApp(
         }
     }
 
+    LaunchedEffect(Unit) {
+        viewModel.pointerManager.zoomEvents.collect { factor ->
+            zoom = (zoom * factor).coerceIn(0.5f, 3.0f)
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFF111111))) {
         Row(
             modifier = Modifier

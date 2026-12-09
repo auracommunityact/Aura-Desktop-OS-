@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
@@ -95,6 +96,7 @@ fun Win10Taskbar(
     telemetry: SystemTelemetry,
     unreadNotificationCount: Int,
     touchpadVisible: Boolean,
+    fullScreenTouchpadActive: Boolean = false,
     keyboardVisible: Boolean,
     onStartClick: () -> Unit,
     onSearchClick: () -> Unit,
@@ -102,6 +104,7 @@ fun Win10Taskbar(
     onAppTaskbarClick: (Win10AppId) -> Unit,
     onWindowTaskbarClick: (String) -> Unit,
     onToggleTouchpad: () -> Unit,
+    onOpenFullScreenTouchpad: () -> Unit = {},
     onToggleKeyboard: () -> Unit,
     onNetworkClick: () -> Unit,
     onVolumeClick: () -> Unit,
@@ -259,6 +262,13 @@ fun Win10Taskbar(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxHeight()
             ) {
+                TrayIconButton(
+                    icon = Icons.Filled.TouchApp,
+                    contentDescription = "Open Full-Screen Virtual Touchpad",
+                    tint = if (fullScreenTouchpadActive) winColors.electricCyan else winColors.accentLight,
+                    onClick = onOpenFullScreenTouchpad,
+                    testTag = "tray_fullscreen_touchpad_button"
+                )
                 TrayIconButton(
                     icon = Icons.Filled.Mouse,
                     contentDescription = "Toggle direct-touch desktop arrow cursor mode",

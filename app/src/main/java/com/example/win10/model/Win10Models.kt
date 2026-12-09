@@ -216,6 +216,19 @@ data class PointerSettings(
     val touchPointerModeEnabled: Boolean = true
 )
 
+data class TouchpadSettings(
+    val pointerSpeed: Float = 1.0f,
+    val sensitivity: Float = 1.0f,
+    val tapToClickEnabled: Boolean = true,
+    val doubleTapToClickEnabled: Boolean = true,
+    val naturalScrollingEnabled: Boolean = false,
+    val twoFingerScrollingEnabled: Boolean = true,
+    val rightClickGestureEnabled: Boolean = true,
+    val dragAndDropGestureEnabled: Boolean = true,
+    val pinchToZoomEnabled: Boolean = true,
+    val showClickButtons: Boolean = true
+)
+
 data class PersonalizationState(
     val isDarkMode: Boolean = true,
     val accentColor: Win10AccentColor = Win10AccentColor.CORE_BLUE,
@@ -232,6 +245,7 @@ data class PersonalizationState(
     val orientationPref: ScreenOrientationPref = ScreenOrientationPref.LANDSCAPE,
     val pointerEnabled: Boolean = true,
     val pointerSettings: PointerSettings = PointerSettings(),
+    val touchpadSettings: TouchpadSettings = TouchpadSettings(),
     val useNativeKeyboardFallback: Boolean = false
 )
 

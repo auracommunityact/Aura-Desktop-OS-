@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -87,6 +88,7 @@ import java.util.TimeZone
 enum class Win10SettingsCategory(val label: String, val icon: ImageVector) {
     SYSTEM("System", Icons.Filled.Computer),
     DEVICES("Mouse, Pointer & Keyboard", Icons.Filled.Devices),
+    TOUCHPAD("Touchpad", Icons.Filled.TouchApp),
     NETWORK("Network & Internet", Icons.Filled.Wifi),
     PERSONALIZATION("Personalization", Icons.Filled.Brush),
     APPS("Apps", Icons.Filled.Apps),
@@ -215,6 +217,14 @@ fun SettingsApp(
                 Win10SettingsCategory.DEVICES -> {
                     SettingsBadgeHeader("Windows 10-Style Mouse, Pointer & Gestures", isAndroidNative = false)
                     CorexMouseSettingsPanel(
+                        viewModel = viewModel,
+                        personalization = personalization
+                    )
+                }
+
+                Win10SettingsCategory.TOUCHPAD -> {
+                    SettingsBadgeHeader("Full-Screen Virtual Touchpad", isAndroidNative = false)
+                    CorexTouchpadSettingsPanel(
                         viewModel = viewModel,
                         personalization = personalization
                     )

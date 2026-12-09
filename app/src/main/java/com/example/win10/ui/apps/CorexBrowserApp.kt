@@ -126,6 +126,7 @@ fun CorexBrowserApp(
     val desktopMode by viewModel.browserDesktopMode.collectAsState()
     val jsEnabled by viewModel.browserJsEnabled.collectAsState()
     val cookiesEnabled by viewModel.browserCookiesEnabled.collectAsState()
+    val fullScreenTouchpadActive by viewModel.fullScreenTouchpadActive.collectAsState()
 
     val startUrl = initialUrl?.takeIf { it.isNotBlank() } ?: "https://www.google.com"
     val firstTab = remember { BrowserTabState(title = "COREX Start", url = startUrl) }
@@ -146,6 +147,15 @@ fun CorexBrowserApp(
     val activeTab = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
     val isBookmarked = remember(bookmarks, activeTab.url) {
         bookmarks.any { it.url == activeTab.url }
+    }
+
+    LaunchedEffect(isWindowActive) {
+        if (!isWindowActive) return@LaunchedEffect
+        viewModel.pointerManager.zoomEvents.collect { factor ->
+            val nextZoom = (zoomPercent * factor).coerceIn(70f, 160f)
+            zoomPercent = nextZoom
+            geckoRuntime.settings.setFontSizeFactor(nextZoom / 100f)
+        }
     }
 
     fun updateTab(tabId: String, transform: (BrowserTabState) -> BrowserTabState) {
@@ -716,6 +726,12 @@ fun CorexBrowserApp(
                     },
                     update = { gv ->
                         geckoViewRef.value = gv
+                        // Hide GeckoView's hardware SurfaceView during Full-Screen Touchpad without
+                        // detaching or releasing the GeckoSession so webpages never reload or bleed through.
+                        val targetVis = if (fullScreenTouchpadActive) android.view.View.INVISIBLE else android.view.View.VISIBLE
+                        if (gv.visibility != targetVis) {
+                            gv.visibility = targetVis
+                        }
                         val targetSession = getOrCreateSession(activeTab)
                         if (gv.session != targetSession) {
                             gv.releaseSession()

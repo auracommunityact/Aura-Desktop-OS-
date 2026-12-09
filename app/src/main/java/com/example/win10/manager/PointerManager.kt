@@ -2,14 +2,20 @@ package com.example.win10.manager
 
 import com.example.win10.model.CursorShape
 import com.example.win10.model.PointerState
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 class PointerManager {
     private val _state = MutableStateFlow(PointerState())
     val state: StateFlow<PointerState> = _state.asStateFlow()
+
+    private val _zoomEvents = MutableSharedFlow<Float>(extraBufferCapacity = 32)
+    val zoomEvents: SharedFlow<Float> = _zoomEvents.asSharedFlow()
 
     fun restorePersistedState(
         enabled: Boolean,
@@ -86,6 +92,39 @@ class PointerManager {
                 yPx = yPx.coerceIn(0f, (maxHeightPx - 2f).coerceAtLeast(1f)),
                 isHoveringExternalMouse = fromExternalMouse
             )
+        }
+    }
+
+    /**
+     * Proportionally remaps pointer coordinates whenever screen dimensions or orientation change
+     * (e.g., portrait <-> landscape rotation during Full-Screen Virtual Touchpad mode) so the
+     * desktop cursor stays accurately positioned on screen.
+     */
+    fun remapForViewportResize(
+        oldWidthPx: Float,
+        oldHeightPx: Float,
+        newWidthPx: Float,
+        newHeightPx: Float
+    ) {
+        if (newWidthPx <= 1f || newHeightPx <= 1f) return
+        _state.update { current ->
+            val nx = if (oldWidthPx > 1f) {
+                ((current.xPx / oldWidthPx) * newWidthPx).coerceIn(0f, (newWidthPx - 2f).coerceAtLeast(1f))
+            } else {
+                current.xPx.coerceIn(0f, (newWidthPx - 2f).coerceAtLeast(1f))
+            }
+            val ny = if (oldHeightPx > 1f) {
+                ((current.yPx / oldHeightPx) * newHeightPx).coerceIn(0f, (newHeightPx - 2f).coerceAtLeast(1f))
+            } else {
+                current.yPx.coerceIn(0f, (newHeightPx - 2f).coerceAtLeast(1f))
+            }
+            current.copy(xPx = nx, yPx = ny)
+        }
+    }
+
+    fun emitPinchZoom(scaleFactor: Float) {
+        if (scaleFactor.isFinite() && scaleFactor > 0f && scaleFactor != 1f) {
+            _zoomEvents.tryEmit(scaleFactor)
         }
     }
 

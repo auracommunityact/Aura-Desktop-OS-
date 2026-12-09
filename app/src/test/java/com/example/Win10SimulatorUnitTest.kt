@@ -4,6 +4,7 @@ import com.example.win10.browser.CorexGeckoRuntime
 import com.example.win10.manager.AccountManager
 import com.example.win10.manager.AndroidDeviceStorageProvider
 import com.example.win10.manager.ApplicationRegistry
+import com.example.win10.manager.CorexFullScreenTouchpadEngine
 import com.example.win10.manager.CorexKeyboardShortcuts
 import com.example.win10.manager.CorexShortcutAction
 import com.example.win10.manager.CorexTouchGestureStateMachine
@@ -12,6 +13,7 @@ import com.example.win10.manager.FileSystemManager
 import com.example.win10.manager.PointerGestureAction
 import com.example.win10.manager.PointerManager
 import com.example.win10.manager.ThemeManager
+import com.example.win10.manager.TouchpadGestureAction
 import com.example.win10.manager.WindowManager
 import com.example.win10.model.CursorShape
 import com.example.win10.model.DesktopIconSizePreset
@@ -26,6 +28,7 @@ import com.example.win10.model.PointerShapeOption
 import com.example.win10.model.ResizeEdge
 import com.example.win10.model.SearchEngine
 import com.example.win10.model.SnapMode
+import com.example.win10.model.TouchpadSettings
 import com.example.win10.model.WallpaperFitMode
 import com.example.win10.model.Win10AppId
 import com.example.win10.ui.shell.CorexPointerSizing
@@ -527,5 +530,145 @@ class Win10SimulatorUnitTest {
         assertTrue(AndroidDeviceStorageProvider.matchesCategory("corex.apk", "application/vnd.android.package-archive", DeviceFileCategory.APKS_AND_ARCHIVES))
         assertTrue(AndroidDeviceStorageProvider.matchesCategory("backup.7z", "application/octet-stream", DeviceFileCategory.APKS_AND_ARCHIVES))
         assertFalse(AndroidDeviceStorageProvider.matchesCategory("photo.png", "image/png", DeviceFileCategory.APKS_AND_ARCHIVES))
+    }
+
+    @Test
+    fun fullScreenTouchpadEngine_handlesAllLaptopMultiTouchGesturesAccurately() {
+        val engine = CorexFullScreenTouchpadEngine()
+        val settings = TouchpadSettings(
+            pointerSpeed = 1.0f,
+            sensitivity = 1.0f,
+            tapToClickEnabled = true,
+            doubleTapToClickEnabled = true,
+            naturalScrollingEnabled = false,
+            twoFingerScrollingEnabled = true,
+            rightClickGestureEnabled = true,
+            dragAndDropGestureEnabled = true,
+            pinchToZoomEnabled = true,
+            showClickButtons = true
+        )
+
+        // 1. One-finger movement -> moves cursor smoothly and emits NO click on release
+        assertTrue(engine.onPointerDown(1L, 200f, 200f, 1000L, settings).isEmpty())
+        val moveActions = engine.onPointerMove(1L, 250f, 225f, 1020L, settings, accelerationEnabled = false)
+        val move = moveActions.filterIsInstance<TouchpadGestureAction.MoveCursor>().firstOrNull()
+        assertNotNull(move)
+        assertTrue(move!!.dxPx > 0f && move.dyPx > 0f)
+        assertTrue("Lifting after moving cursor must NOT emit a click", engine.onPointerUp(1L, 1060L, settings).isEmpty())
+
+        // 2. Single tap -> LeftClick
+        engine.onPointerDown(2L, 300f, 300f, 2000L, settings)
+        assertEquals(listOf(TouchpadGestureAction.LeftClick), engine.onPointerUp(2L, 2080L, settings))
+
+        // 3. Double tap -> DoubleClick (2nd click immediately since tap 1 emitted click 1)
+        engine.onPointerDown(3L, 301f, 302f, 2180L, settings)
+        assertEquals(listOf(TouchpadGestureAction.DoubleClick(dispatchFullPair = false)), engine.onPointerUp(3L, 2240L, settings))
+
+        // 4. Two-finger tap -> RightClick (and lifting remaining finger emits nothing)
+        engine.onPointerDown(10L, 250f, 250f, 3000L, settings)
+        engine.onPointerDown(11L, 380f, 255f, 3025L, settings)
+        assertEquals(listOf(TouchpadGestureAction.RightClick), engine.onPointerUp(11L, 3100L, settings))
+        assertTrue(engine.onPointerUp(10L, 3130L, settings).isEmpty())
+
+        // 5. Two-finger vertical swipe -> vertical scrolling
+        engine.onPointerDown(20L, 300f, 400f, 4000L, settings)
+        engine.onPointerDown(21L, 420f, 400f, 4020L, settings)
+        val vScrollActions = engine.onPointerMove(20L, 300f, 340f, 4060L, settings) +
+            engine.onPointerMove(21L, 420f, 340f, 4065L, settings)
+        val vScroll = vScrollActions.filterIsInstance<TouchpadGestureAction.Scroll>().firstOrNull()
+        assertNotNull(vScroll)
+        assertTrue("Standard upward 2-finger swipe produces positive vScrollSteps", vScroll!!.vScrollSteps > 0f)
+        engine.onPointerUp(21L, 4120L, settings)
+        engine.onPointerUp(20L, 4140L, settings)
+
+        // 6. Two-finger horizontal swipe -> horizontal scrolling
+        engine.onPointerDown(22L, 300f, 400f, 5000L, settings)
+        engine.onPointerDown(23L, 300f, 520f, 5020L, settings)
+        val hScrollActions = engine.onPointerMove(22L, 370f, 400f, 5060L, settings) +
+            engine.onPointerMove(23L, 370f, 520f, 5065L, settings)
+        val hScroll = hScrollActions.filterIsInstance<TouchpadGestureAction.Scroll>().firstOrNull()
+        assertNotNull(hScroll)
+        assertTrue("Rightward 2-finger swipe produces positive hScrollSteps", hScroll!!.hScrollSteps > 0f)
+        engine.onPointerUp(23L, 5120L, settings)
+        engine.onPointerUp(22L, 5140L, settings)
+
+        // 7. Double-tap-and-hold -> DragStart, DragMove, DragEnd
+        engine.onPointerDown(30L, 350f, 350f, 6000L, settings)
+        assertEquals(listOf(TouchpadGestureAction.LeftClick), engine.onPointerUp(30L, 6070L, settings))
+        engine.onPointerDown(31L, 351f, 351f, 6160L, settings)
+        assertTrue(engine.isWaitingForDoubleTapHold)
+        val holdStart = engine.onDoubleTapHoldTimeout(6370L, settings)
+        assertEquals(listOf(TouchpadGestureAction.DragStart), holdStart)
+        assertTrue(engine.isDragging)
+        val dragMove = engine.onPointerMove(31L, 420f, 390f, 6420L, settings)
+        assertTrue(dragMove.any { it is TouchpadGestureAction.DragMove })
+        assertEquals(listOf(TouchpadGestureAction.DragEnd), engine.onPointerUp(31L, 6480L, settings))
+        assertFalse(engine.isDragging)
+
+        // 8. Two-finger pinch spread -> PinchZoom > 1.0
+        engine.onPointerDown(40L, 300f, 400f, 7000L, settings)
+        engine.onPointerDown(41L, 420f, 400f, 7020L, settings)
+        val pinchActions = engine.onPointerMove(40L, 250f, 400f, 7060L, settings) +
+            engine.onPointerMove(41L, 470f, 400f, 7065L, settings)
+        val pinch = pinchActions.filterIsInstance<TouchpadGestureAction.PinchZoom>().firstOrNull()
+        assertNotNull(pinch)
+        assertTrue("Spreading fingers apart must produce zoom factor > 1.0", pinch!!.scaleFactor > 1.0f)
+        engine.onPointerUp(41L, 7120L, settings)
+        engine.onPointerUp(40L, 7140L, settings)
+    }
+
+    @Test
+    fun fullScreenTouchpadEngine_respectsSettingsTogglesNaturalScrollResetAndViewportRemap() {
+        val engine = CorexFullScreenTouchpadEngine()
+        val disabled = TouchpadSettings(
+            tapToClickEnabled = false,
+            doubleTapToClickEnabled = true,
+            naturalScrollingEnabled = true,
+            twoFingerScrollingEnabled = true,
+            rightClickGestureEnabled = false,
+            dragAndDropGestureEnabled = false,
+            pinchToZoomEnabled = false
+        )
+
+        // Tap-to-click OFF suppresses single click, but Double-tap-to-click ON still fires a full pair!
+        engine.onPointerDown(1L, 100f, 100f, 1000L, disabled)
+        assertTrue(engine.onPointerUp(1L, 1070L, disabled).isEmpty())
+        engine.onPointerDown(2L, 101f, 100f, 1170L, disabled)
+        assertEquals(listOf(TouchpadGestureAction.DoubleClick(dispatchFullPair = true)), engine.onPointerUp(2L, 1230L, disabled))
+
+        // Right-click gesture OFF suppresses 2-finger tap
+        engine.onPointerDown(3L, 100f, 100f, 2000L, disabled)
+        engine.onPointerDown(4L, 200f, 100f, 2020L, disabled)
+        assertTrue(engine.onPointerUp(4L, 2080L, disabled).isEmpty())
+        assertTrue(engine.onPointerUp(3L, 2110L, disabled).isEmpty())
+
+        // Natural scrolling ON inverts vertical scroll sign
+        engine.onPointerDown(5L, 200f, 300f, 3000L, disabled)
+        engine.onPointerDown(6L, 320f, 300f, 3020L, disabled)
+        val natScroll = (engine.onPointerMove(5L, 200f, 240f, 3060L, disabled) +
+            engine.onPointerMove(6L, 320f, 240f, 3065L, disabled))
+            .filterIsInstance<TouchpadGestureAction.Scroll>()
+            .firstOrNull()
+        assertNotNull(natScroll)
+        assertTrue("Natural scrolling ON must invert upward swipe to negative vScrollSteps", natScroll!!.vScrollSteps < 0f)
+        engine.onPointerUp(6L, 3100L, disabled)
+        engine.onPointerUp(5L, 3120L, disabled)
+
+        // Resetting while mid-drag cleanly emits DragEnd
+        val dragEnabled = TouchpadSettings(dragAndDropGestureEnabled = true)
+        engine.onPointerDown(7L, 100f, 100f, 4000L, dragEnabled)
+        engine.onPointerUp(7L, 4060L, dragEnabled)
+        engine.onPointerDown(8L, 100f, 100f, 4150L, dragEnabled)
+        engine.onDoubleTapHoldTimeout(4360L, dragEnabled)
+        assertTrue(engine.isDragging)
+        assertEquals(listOf(TouchpadGestureAction.DragEnd), engine.reset())
+        assertFalse(engine.isDragging)
+
+        // Portrait <-> Landscape orientation viewport resize remaps desktop pointer proportionally
+        val pm = PointerManager()
+        pm.setAbsolutePosition(xPx = 960f, yPx = 540f, maxWidthPx = 1920f, maxHeightPx = 1080f, fromExternalMouse = false)
+        pm.remapForViewportResize(oldWidthPx = 1920f, oldHeightPx = 1080f, newWidthPx = 1080f, newHeightPx = 1920f)
+        assertEquals(540f, pm.state.value.xPx, 1.0f)
+        assertEquals(960f, pm.state.value.yPx, 1.0f)
     }
 }

@@ -17,6 +17,7 @@ import com.example.win10.model.PointerSettings
 import com.example.win10.model.PointerShapeOption
 import com.example.win10.model.ScreenOrientationPref
 import com.example.win10.model.TaskbarSearchMode
+import com.example.win10.model.TouchpadSettings
 import com.example.win10.model.WallpaperFitMode
 import com.example.win10.model.Win10AccentColor
 import com.example.win10.model.Win10Wallpaper
@@ -66,6 +67,18 @@ class ThemeManager(private val context: Context) {
     private val keyDoubleClickSpeedMs = longPreferencesKey("double_click_speed_ms")
     private val keyTouchPointerMode = booleanPreferencesKey("touch_pointer_mode")
 
+    // Full-Screen Virtual Touchpad Settings
+    private val keyTouchpadPointerSpeed = floatPreferencesKey("touchpad_pointer_speed")
+    private val keyTouchpadSensitivity = floatPreferencesKey("touchpad_sensitivity")
+    private val keyTouchpadTapToClick = booleanPreferencesKey("touchpad_tap_to_click")
+    private val keyTouchpadDoubleTapToClick = booleanPreferencesKey("touchpad_double_tap_to_click")
+    private val keyTouchpadNaturalScroll = booleanPreferencesKey("touchpad_natural_scroll")
+    private val keyTouchpadTwoFingerScroll = booleanPreferencesKey("touchpad_two_finger_scroll")
+    private val keyTouchpadRightClickGesture = booleanPreferencesKey("touchpad_right_click_gesture")
+    private val keyTouchpadDragAndDrop = booleanPreferencesKey("touchpad_drag_and_drop")
+    private val keyTouchpadPinchToZoom = booleanPreferencesKey("touchpad_pinch_to_zoom")
+    private val keyTouchpadShowClickButtons = booleanPreferencesKey("touchpad_show_click_buttons")
+
     private val _state = MutableStateFlow(PersonalizationState())
     val state: StateFlow<PersonalizationState> = _state.asStateFlow()
 
@@ -105,6 +118,19 @@ class ThemeManager(private val context: Context) {
         val desktopIconPreset = DesktopIconSizePreset.entries.firstOrNull { it.id == prefs[keyDesktopIconPreset] }
             ?: inferDesktopIconPreset(desktopIconScale)
 
+        val touchpadSettings = TouchpadSettings(
+            pointerSpeed = (prefs[keyTouchpadPointerSpeed] ?: 1.0f).coerceIn(0.5f, 2.5f),
+            sensitivity = (prefs[keyTouchpadSensitivity] ?: 1.0f).coerceIn(0.25f, 3.0f),
+            tapToClickEnabled = prefs[keyTouchpadTapToClick] ?: true,
+            doubleTapToClickEnabled = prefs[keyTouchpadDoubleTapToClick] ?: true,
+            naturalScrollingEnabled = prefs[keyTouchpadNaturalScroll] ?: false,
+            twoFingerScrollingEnabled = prefs[keyTouchpadTwoFingerScroll] ?: true,
+            rightClickGestureEnabled = prefs[keyTouchpadRightClickGesture] ?: true,
+            dragAndDropGestureEnabled = prefs[keyTouchpadDragAndDrop] ?: true,
+            pinchToZoomEnabled = prefs[keyTouchpadPinchToZoom] ?: true,
+            showClickButtons = prefs[keyTouchpadShowClickButtons] ?: true
+        )
+
         _state.value = PersonalizationState(
             isDarkMode = prefs[keyDarkMode] ?: true,
             accentColor = Win10AccentColor.entries.firstOrNull { it.id == prefs[keyAccent] }
@@ -126,6 +152,7 @@ class ThemeManager(private val context: Context) {
                 ?: ScreenOrientationPref.LANDSCAPE,
             pointerEnabled = prefs[keyPointerEnabled] ?: true,
             pointerSettings = pointerSettings,
+            touchpadSettings = touchpadSettings,
             useNativeKeyboardFallback = prefs[keyNativeKeyboardFallback] ?: false
         )
     }
@@ -144,10 +171,15 @@ class ThemeManager(private val context: Context) {
             scrollSpeed = rawNext.pointerSettings.scrollSpeed.coerceIn(0.5f, 3.0f),
             doubleClickSpeedMs = rawNext.pointerSettings.doubleClickSpeedMs.coerceIn(180L, 500L)
         )
+        val ts = rawNext.touchpadSettings.copy(
+            pointerSpeed = rawNext.touchpadSettings.pointerSpeed.coerceIn(0.5f, 2.5f),
+            sensitivity = rawNext.touchpadSettings.sensitivity.coerceIn(0.25f, 3.0f)
+        )
         val next = rawNext.copy(
             desktopIconScale = clampedIconScale,
             cursorScale = syncedCursorScale,
-            pointerSettings = ps
+            pointerSettings = ps,
+            touchpadSettings = ts
         )
         _state.value = next
         context.win10ThemeStore.edit { prefs ->
@@ -191,6 +223,17 @@ class ThemeManager(private val context: Context) {
             prefs[keyNaturalScroll] = ps.naturalScrollDirection
             prefs[keyDoubleClickSpeedMs] = ps.doubleClickSpeedMs
             prefs[keyTouchPointerMode] = ps.touchPointerModeEnabled
+
+            prefs[keyTouchpadPointerSpeed] = ts.pointerSpeed
+            prefs[keyTouchpadSensitivity] = ts.sensitivity
+            prefs[keyTouchpadTapToClick] = ts.tapToClickEnabled
+            prefs[keyTouchpadDoubleTapToClick] = ts.doubleTapToClickEnabled
+            prefs[keyTouchpadNaturalScroll] = ts.naturalScrollingEnabled
+            prefs[keyTouchpadTwoFingerScroll] = ts.twoFingerScrollingEnabled
+            prefs[keyTouchpadRightClickGesture] = ts.rightClickGestureEnabled
+            prefs[keyTouchpadDragAndDrop] = ts.dragAndDropGestureEnabled
+            prefs[keyTouchpadPinchToZoom] = ts.pinchToZoomEnabled
+            prefs[keyTouchpadShowClickButtons] = ts.showClickButtons
         }
     }
 
